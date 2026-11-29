@@ -345,10 +345,16 @@ func sineWAV(seconds, sampleRate int, freq float64) []byte {
 	buf.WriteString("RIFF")
 	_ = binary.Write(&buf, binary.LittleEndian, 36+dataSize)
 	buf.WriteString("WAVEfmt ")
-	_ = binary.Write(&buf, binary.LittleEndian, []any{
-		uint32(16), uint16(1), uint16(1), // fmt size, PCM, mono
-		uint32(sampleRate), uint32(sampleRate * 2), uint16(2), uint16(16),
-	})
+	// binary.Write needs fixed-size values: given a []any it writes nothing.
+	_ = binary.Write(&buf, binary.LittleEndian, struct {
+		Size          uint32
+		Format        uint16 // 1 = PCM
+		Channels      uint16
+		SampleRate    uint32
+		ByteRate      uint32
+		BlockAlign    uint16
+		BitsPerSample uint16
+	}{16, 1, 1, uint32(sampleRate), uint32(sampleRate * 2), 2, 16})
 	buf.WriteString("data")
 	_ = binary.Write(&buf, binary.LittleEndian, dataSize)
 	for i := range samples {
