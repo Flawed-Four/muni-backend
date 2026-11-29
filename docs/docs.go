@@ -75,6 +75,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Error"
                         }
                     },
+                    "429": {
+                        "description": "More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
                     "503": {
                         "description": "Gemini unavailable. Changes the command made before the failure stay saved.",
                         "schema": {

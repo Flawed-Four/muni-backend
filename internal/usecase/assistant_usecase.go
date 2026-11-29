@@ -29,6 +29,8 @@ type AssistantOptions struct {
 	MaxWrites       int
 	Timeout         time.Duration
 	ConversationTTL time.Duration
+	RateLimit       int
+	RateWindow      time.Duration
 }
 
 // AssistantUsecase carries out commands about notes given in natural language.
@@ -54,6 +56,10 @@ func NewAssistantUsecase(llm domain.LanguageModel, kv domain.KeyValueStore, note
 		return nil, fmt.Errorf("assistant timeout must be positive, got %s", opts.Timeout)
 	case opts.ConversationTTL <= 0 || opts.ConversationTTL > maxConversationTTL:
 		return nil, fmt.Errorf("assistant conversation ttl must be in (0, %s], got %s", maxConversationTTL, opts.ConversationTTL)
+	case opts.RateLimit < 1:
+		return nil, fmt.Errorf("assistant rate limit must be at least 1, got %d", opts.RateLimit)
+	case opts.RateWindow <= 0:
+		return nil, fmt.Errorf("assistant rate window must be positive, got %s", opts.RateWindow)
 	}
 	return &AssistantUsecase{llm: llm, kv: kv, notes: notes, tags: tags, opts: opts}, nil
 }
@@ -86,6 +92,10 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 			return nil, err
 		}
 		previousID = prev
+	}
+	// Counted only for commands that reach the model, which is what costs.
+	if err := u.allow(ctx, cmd.UserID); err != nil {
+		return nil, err
 	}
 
 	loc := cmd.Location
@@ -136,6 +146,19 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 		}
 		req = domain.LLMRequest{PreviousID: resp.ID, FunctionResults: results}
 	}
+}
+
+// allow counts the command against the user's fixed-window limit of
+// RateLimit commands per RateWindow.
+func (u *AssistantUsecase) allow(ctx context.Context, userID string) error {
+	n, err := u.kv.Incr(ctx, "assistant:rate:"+userID, u.opts.RateWindow)
+	if err != nil {
+		return err
+	}
+	if n > int64(u.opts.RateLimit) {
+		return domain.ErrRateLimited
+	}
+	return nil
 }
 
 // assistantRun is the state of one command.

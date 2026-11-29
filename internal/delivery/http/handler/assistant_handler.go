@@ -39,6 +39,7 @@ func NewAssistantHandler(assistant *usecase.AssistantUsecase) *AssistantHandler 
 //	@Failure		401		{object}	response.Error
 //	@Failure		404		{object}	response.Error	"Unknown, expired or another user's conversation"
 //	@Failure		409		{object}	response.Error	"Another command of the conversation is still running"
+//	@Failure		429		{object}	response.Error	"More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW"
 //	@Failure		503		{object}	response.Error	"Gemini unavailable. Changes the command made before the failure stay saved."
 //	@Router			/assistant/commands [post]
 func (h *AssistantHandler) Command(c *gin.Context) {

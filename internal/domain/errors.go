@@ -20,4 +20,6 @@ var (
 	ErrConversationNotFound = errors.New("conversation not found or expired")
 	// ErrConversationBusy means another command of the same conversation is still running.
 	ErrConversationBusy = errors.New("conversation is busy with another command")
+	// ErrRateLimited means the user sent more assistant commands than the limit allows for now.
+	ErrRateLimited = errors.New("too many commands, try again later")
 )

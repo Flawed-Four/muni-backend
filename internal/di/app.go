@@ -19,6 +19,8 @@ func ProvideAssistantOptions(cfg *config.Config) usecase.AssistantOptions {
 		MaxWrites:       cfg.Assistant.MaxWrites,
 		Timeout:         cfg.Assistant.Timeout,
 		ConversationTTL: cfg.Assistant.ConversationTTL,
+		RateLimit:       cfg.Assistant.RateLimit,
+		RateWindow:      cfg.Assistant.RateWindow,
 	}
 }
 

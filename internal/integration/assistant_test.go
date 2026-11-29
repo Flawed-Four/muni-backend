@@ -461,6 +461,44 @@ func TestAssistantConversationErrors(t *testing.T) {
 	})
 }
 
+// The limit is checked before the model is called. Gemini refuses every
+// interaction here, so no command costs anything.
+func TestAssistantRateLimit(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	alice := register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	register(t, "Bob", "bob@example.com", "s3cretpass")
+	bob := login(t, "bob@example.com", "s3cretpass")
+	baseURL, refused := geminiOutage(t, isInteractionsCall)
+	h := newTestHandler(t, func(c *config.Config) {
+		c.Gemini.BaseURL = baseURL
+		c.Gemini.MaxRetries = 0
+		c.Assistant.RateLimit = 1
+	})
+	req := dto.AssistantCommandRequest{Text: "Tampilkan semua catatan saya"}
+
+	wantStatus(t, command(t, h, token, req), http.StatusServiceUnavailable)
+	if refused.Load() != 1 {
+		t.Fatalf("%d interactions for the first command, want 1", refused.Load())
+	}
+	rec := command(t, h, token, req)
+	wantStatus(t, rec, http.StatusTooManyRequests)
+	if msg := errorMessage(t, rec); msg != domain.ErrRateLimited.Error() {
+		t.Fatalf("error = %q", msg)
+	}
+	if refused.Load() != 1 {
+		t.Fatal("a command over the limit reached the language model")
+	}
+	ttl, err := testRedis.TTL(context.Background(), "assistant:rate:"+alice.ID).Result()
+	if err != nil || ttl <= 0 || ttl > testCfg.Assistant.RateWindow {
+		t.Fatalf("counter ttl = %s (%v), want at most the window", ttl, err)
+	}
+
+	// The limit is per user.
+	wantStatus(t, command(t, h, bob, req), http.StatusServiceUnavailable)
+}
+
 func TestAssistantRejectsInvalidCommands(t *testing.T) {
 	resetDB(t)
 	register(t, "Alice", "alice@example.com", "s3cretpass")
