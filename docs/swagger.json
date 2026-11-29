@@ -271,6 +271,12 @@
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }
+                    },
+                    "503": {
+                        "description": "Embedding service unavailable; nothing was saved",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
                     }
                 }
             }
@@ -374,6 +380,12 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Embedding service unavailable; nothing was saved",
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }

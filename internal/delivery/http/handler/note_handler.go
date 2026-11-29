@@ -32,6 +32,7 @@ func NewNoteHandler(notes *usecase.NoteUsecase) *NoteHandler {
 //	@Success	201		{object}	dto.NoteEnvelope
 //	@Failure	400		{object}	response.Error
 //	@Failure	401		{object}	response.Error
+//	@Failure	503		{object}	response.Error	"Embedding service unavailable; nothing was saved"
 //	@Router		/notes [post]
 func (h *NoteHandler) Create(c *gin.Context) {
 	var req dto.CreateNoteRequest
@@ -147,6 +148,7 @@ func (h *NoteHandler) List(c *gin.Context) {
 //	@Failure	400		{object}	response.Error
 //	@Failure	401		{object}	response.Error
 //	@Failure	404		{object}	response.Error
+//	@Failure	503		{object}	response.Error	"Embedding service unavailable; nothing was saved"
 //	@Router		/notes/{id} [put]
 func (h *NoteHandler) Update(c *gin.Context) {
 	id := c.Param("id")

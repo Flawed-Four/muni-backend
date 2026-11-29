@@ -2,11 +2,13 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pgvector/pgvector-go"
 
 	"github.com/Flawed-Four/muni-backend/internal/domain"
 	"github.com/Flawed-Four/muni-backend/internal/infrastructure/database/sqlc"
@@ -23,11 +25,16 @@ func NewNoteRepository(pool *pgxpool.Pool) *NoteRepository {
 }
 
 func (r *NoteRepository) Create(ctx context.Context, note *domain.Note) (*domain.Note, error) {
+	if note.Embedding == nil {
+		return nil, errors.New("create note: no embedding")
+	}
 	row, err := r.q.CreateNote(ctx, sqlc.CreateNoteParams{
-		UserID:    note.UserID,
-		Title:     note.Title,
-		Content:   note.Content,
-		UpdatedAt: updatedAt(note.UpdatedAt),
+		UserID:         note.UserID,
+		Title:          note.Title,
+		Content:        note.Content,
+		Embedding:      pgvector.NewVector(note.Embedding.Vector),
+		EmbeddingModel: note.Embedding.Model,
+		UpdatedAt:      updatedAt(note.UpdatedAt),
 	})
 	if err != nil {
 		return nil, mapNoteErr(err, "create note")
@@ -77,11 +84,16 @@ func (r *NoteRepository) List(ctx context.Context, filter domain.NoteFilter) ([]
 }
 
 func (r *NoteRepository) Update(ctx context.Context, note *domain.Note) (*domain.Note, error) {
+	if note.Embedding == nil {
+		return nil, errors.New("update note: no embedding")
+	}
 	row, err := r.q.UpdateNote(ctx, sqlc.UpdateNoteParams{
-		ID:        note.ID,
-		Title:     note.Title,
-		Content:   note.Content,
-		UpdatedAt: updatedAt(note.UpdatedAt),
+		ID:             note.ID,
+		Title:          note.Title,
+		Content:        note.Content,
+		Embedding:      pgvector.NewVector(note.Embedding.Vector),
+		EmbeddingModel: note.Embedding.Model,
+		UpdatedAt:      updatedAt(note.UpdatedAt),
 	})
 	if err != nil {
 		return nil, mapNoteErr(err, "update note")
@@ -111,6 +123,7 @@ func updatedAt(t time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: t, Valid: true}
 }
 
+// toDomainNote leaves Embedding nil; see domain.Note.
 func toDomainNote(row *sqlc.Note) *domain.Note {
 	return &domain.Note{
 		ID:        row.ID,

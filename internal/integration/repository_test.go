@@ -137,6 +137,7 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 	sessions := postgres.NewSessionRepository(testPool)
 	notes := postgres.NewNoteRepository(testPool)
 	tags := postgres.NewNoteTagRepository(testPool)
+	embedding := &domain.NoteEmbedding{Vector: make([]float32, domain.EmbeddingDimensions), Model: "test-model"}
 
 	// Each key is the operation the error must start with.
 	cases := map[string]func() error{
@@ -167,7 +168,7 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 			return sessions.RevokeAllForUser(ctx, id)
 		},
 		"create note": func() error {
-			_, err := notes.Create(ctx, &domain.Note{UserID: id, Title: "t"})
+			_, err := notes.Create(ctx, &domain.Note{UserID: id, Title: "t", Embedding: embedding})
 			return err
 		},
 		"get note by id": func() error {
@@ -179,7 +180,7 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 			return err
 		},
 		"update note": func() error {
-			_, err := notes.Update(ctx, &domain.Note{ID: id, Title: "t"})
+			_, err := notes.Update(ctx, &domain.Note{ID: id, Title: "t", Embedding: embedding})
 			return err
 		},
 		"delete note": func() error {

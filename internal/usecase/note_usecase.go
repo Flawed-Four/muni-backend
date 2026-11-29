@@ -8,22 +8,31 @@ import (
 )
 
 type NoteUsecase struct {
-	notes domain.NoteRepository
-	tags  domain.NoteTagRepository
+	notes    domain.NoteRepository
+	tags     domain.NoteTagRepository
+	embedder domain.Embedder
 }
 
-func NewNoteUsecase(notes domain.NoteRepository, tags domain.NoteTagRepository) *NoteUsecase {
+func NewNoteUsecase(notes domain.NoteRepository, tags domain.NoteTagRepository, embedder domain.Embedder) *NoteUsecase {
 	return &NoteUsecase{
-		notes: notes,
-		tags:  tags,
+		notes:    notes,
+		tags:     tags,
+		embedder: embedder,
 	}
 }
 
+// Create embeds the note before inserting it, so a failed embedding
+// (domain.ErrEmbeddingUnavailable) writes nothing.
 func (u *NoteUsecase) Create(ctx context.Context, userID, title, content string) (*domain.Note, error) {
+	embedding, err := u.embed(ctx, title, content)
+	if err != nil {
+		return nil, err
+	}
 	note, err := u.notes.Create(ctx, &domain.Note{
 		UserID:    userID,
 		Title:     title,
 		Content:   content,
+		Embedding: embedding,
 		UpdatedAt: time.Now(),
 	})
 	if err != nil {
@@ -83,6 +92,8 @@ func (u *NoteUsecase) List(ctx context.Context, userID string, filter domain.Not
 	return notes, total, nil
 }
 
+// Update checks ownership before embedding, so another user's note costs no
+// embedding call, and re-embeds on every update.
 func (u *NoteUsecase) Update(ctx context.Context, userID, id, title, content string) (*domain.Note, error) {
 	note, err := u.notes.GetByID(ctx, id)
 	if err != nil {
@@ -92,8 +103,13 @@ func (u *NoteUsecase) Update(ctx context.Context, userID, id, title, content str
 		return nil, domain.ErrNotFound
 	}
 
+	embedding, err := u.embed(ctx, title, content)
+	if err != nil {
+		return nil, err
+	}
 	note.Title = title
 	note.Content = content
+	note.Embedding = embedding
 	note.UpdatedAt = time.Now()
 
 	updatedNote, err := u.notes.Update(ctx, note)
@@ -135,4 +151,12 @@ func (u *NoteUsecase) ListTags(ctx context.Context, userID, noteID string) ([]*d
 	}
 
 	return u.tags.ListByNoteID(ctx, noteID)
+}
+
+func (u *NoteUsecase) embed(ctx context.Context, title, content string) (*domain.NoteEmbedding, error) {
+	vectors, err := u.embedder.EmbedDocuments(ctx, []domain.EmbeddingDocument{{Title: title, Text: content}})
+	if err != nil {
+		return nil, err
+	}
+	return &domain.NoteEmbedding{Vector: vectors[0], Model: u.embedder.Model()}, nil
 }

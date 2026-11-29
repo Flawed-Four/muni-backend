@@ -198,12 +198,14 @@ Beberapa hal yang perlu diperhatikan:
 
 | Env | Default | Keterangan |
 |---|---|---|
-| `GEMINI_API_KEY` | kosong | Dari [Google AI Studio](https://aistudio.google.com/apikey) |
+| `GEMINI_API_KEY` | kosong | **Wajib.** Dari [Google AI Studio](https://aistudio.google.com/apikey); aplikasi tidak mau start tanpa key karena note di-embed |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model default, dicek saat start |
 | `GEMINI_THINKING_LEVEL` | `low` | `minimal`, `low`, `medium`, atau `high` |
 | `GEMINI_TIMEOUT` | `120s` | Batas tiap percobaan HTTP, juga pengecekan saat start |
 | `GEMINI_MAX_RETRIES` | `2` | `0` mematikan retry |
 | `GEMINI_BASE_URL` | kosong | Kosong berarti endpoint Google |
+| `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-2` | Model embedding note, dicek saat start. Mengganti model berarti meng-embed ulang note |
+| `GEMINI_EMBEDDING_TIMEOUT` | `10s` | Batas tiap percobaan embedding |
 
 ## Logging
 
@@ -234,4 +236,4 @@ Test bersifat integrasi penuh: tanpa mock, berjalan di atas PostgreSQL asli (ser
 - Test logging mengalihkan logger default ke buffer JSON selama test berjalan (`captureLogs`). Log test lain ditulis sebagai teks ke stderr dengan level `TEST_LOG_LEVEL` (default `info`).
 - Port dapat diubah dengan `TEST_DB_PORT`, `TEST_SMTP_PORT`, `TEST_MAILPIT_PORT`, `TEST_REDIS_PORT`, dan `TEST_CHROMA_PORT`; image dengan `POSTGRES_IMAGE`, `REDIS_IMAGE`, dan `CHROMA_IMAGE`.
 - Jika service test belum hidup, test gagal dengan pesan yang menyarankan `make test-db-up` (tidak di-skip diam-diam).
-- Test Gemini memanggil API Gemini asli dan hanya jalan jika `TEST_GEMINI_API_KEY` diisi (model bisa diganti dengan `TEST_GEMINI_MODEL`); tanpa key, test itu di-skip. `GEMINI_API_KEY` dari `.env` sengaja tidak dipakai supaya test tidak memakai key produksi. Contoh: `TEST_GEMINI_API_KEY=... make test`.
+- Test memanggil API Gemini asli, karena aplikasi meng-embed setiap note. `TEST_GEMINI_API_KEY` wajib diisi; tanpa key, seluruh suite langsung gagal. Model bisa diganti dengan `TEST_GEMINI_MODEL` dan `TEST_GEMINI_EMBEDDING_MODEL`. Setiap run memakai kuota berbayar (embedding dan test generate). `GEMINI_API_KEY` dari `.env` sengaja tidak dipakai supaya test tidak memakai key produksi. Contoh: `TEST_GEMINI_API_KEY=... make test`.

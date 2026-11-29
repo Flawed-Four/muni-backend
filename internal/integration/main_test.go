@@ -1,7 +1,8 @@
 // Package integration runs the application against a real PostgreSQL, Mailpit,
 // Redis and Chroma (the postgres-test, mailpit-test, redis-test and chroma-test
-// services in docker-compose.yml). Nothing is mocked: the HTTP stack is built
-// through the same Wire graph used in production.
+// services in docker-compose.yml) and the real Gemini API (TEST_GEMINI_API_KEY).
+// Nothing is mocked: the HTTP stack is built through the same Wire graph used
+// in production.
 package integration
 
 import (
@@ -53,6 +54,11 @@ func TestMain(m *testing.M) {
 func run(m *testing.M) int {
 	gin.SetMode(gin.TestMode)
 	testCfg = loadTestConfig()
+	if testCfg.Gemini.APIKey == "" {
+		fmt.Fprintln(os.Stderr, "integration: TEST_GEMINI_API_KEY is not set. "+
+			"The app embeds notes with Gemini, so the suite cannot run without a key.")
+		return 1
+	}
 
 	// A real default logger (not slog's built-in one) lets captureLogs restore it cleanly.
 	logger, err := logging.New(testCfg, os.Stderr)

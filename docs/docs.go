@@ -278,6 +278,12 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }
+                    },
+                    "503": {
+                        "description": "Embedding service unavailable; nothing was saved",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
                     }
                 }
             }
@@ -381,6 +387,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Embedding service unavailable; nothing was saved",
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }

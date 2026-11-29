@@ -83,11 +83,9 @@ func (e *GeminiEmbedder) EmbedDocuments(ctx context.Context, docs []domain.Embed
 		return nil, fmt.Errorf("gemini embed: %d documents, at most %d per call", len(docs), maxEmbedBatch)
 	}
 
+	// The prefixes keep every input non-empty, so a blank document is fine.
 	texts := make([]string, len(docs))
 	for i, d := range docs {
-		if strings.TrimSpace(d.Text) == "" {
-			return nil, fmt.Errorf("gemini embed: document %d has no text", i)
-		}
 		title := strings.TrimSpace(d.Title)
 		if title == "" {
 			title = "none"

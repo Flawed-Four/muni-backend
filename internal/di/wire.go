@@ -36,6 +36,8 @@ var infraSet = wire.NewSet(
 	wire.Bind(new(domain.VectorStore), new(*vectorstore.ChromaStore)),
 	llm.NewGemini,
 	wire.Bind(new(domain.LanguageModel), new(*llm.Gemini)),
+	llm.NewGeminiEmbedder,
+	wire.Bind(new(domain.Embedder), new(*llm.GeminiEmbedder)),
 )
 
 var repoSet = wire.NewSet(

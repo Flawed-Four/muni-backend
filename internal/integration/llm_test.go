@@ -16,16 +16,8 @@ import (
 )
 
 // Gemini is a paid API that cannot run in compose, so live tests skip without a key.
-func requireGeminiKey(t *testing.T) {
-	t.Helper()
-	if testCfg.Gemini.APIKey == "" {
-		t.Skip("TEST_GEMINI_API_KEY is not set; skipping live Gemini test")
-	}
-}
-
 func newLLM(t *testing.T) *llm.Gemini {
 	t.Helper()
-	requireGeminiKey(t)
 	g, cleanup, err := llm.NewGemini(testCfg)
 	if err != nil {
 		t.Fatalf("NewGemini: %v", err)
@@ -123,7 +115,6 @@ func TestGemini_TimeoutBoundsStalledServer(t *testing.T) {
 }
 
 func TestGemini_InvalidAPIKey(t *testing.T) {
-	requireGeminiKey(t)
 	cfg := *testCfg
 	cfg.Gemini.APIKey = "invalid-key"
 

@@ -9,20 +9,23 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	pgvector_go "github.com/pgvector/pgvector-go"
 )
 
 const createNote = `-- name: CreateNote :one
 
-INSERT INTO notes (user_id, title, content, updated_at)
-VALUES ($1, $2, $3, $4)
-RETURNING id, user_id, title, content, created_at, updated_at
+INSERT INTO notes (user_id, title, content, embedding, embedding_model, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, user_id, title, content, embedding, embedding_model, created_at, updated_at
 `
 
 type CreateNoteParams struct {
-	UserID    string
-	Title     string
-	Content   string
-	UpdatedAt pgtype.Timestamptz
+	UserID         string
+	Title          string
+	Content        string
+	Embedding      pgvector_go.Vector
+	EmbeddingModel string
+	UpdatedAt      pgtype.Timestamptz
 }
 
 // GetNotes and CountNotes build their filters at runtime, so they are
@@ -32,6 +35,8 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (Note, e
 		arg.UserID,
 		arg.Title,
 		arg.Content,
+		arg.Embedding,
+		arg.EmbeddingModel,
 		arg.UpdatedAt,
 	)
 	var i Note
@@ -40,6 +45,8 @@ func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (Note, e
 		&i.UserID,
 		&i.Title,
 		&i.Content,
+		&i.Embedding,
+		&i.EmbeddingModel,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -57,7 +64,7 @@ func (q *Queries) DeleteNote(ctx context.Context, id string) error {
 }
 
 const getNoteByID = `-- name: GetNoteByID :one
-SELECT id, user_id, title, content, created_at, updated_at FROM notes
+SELECT id, user_id, title, content, embedding, embedding_model, created_at, updated_at FROM notes
 WHERE id = $1
 `
 
@@ -69,6 +76,8 @@ func (q *Queries) GetNoteByID(ctx context.Context, id string) (Note, error) {
 		&i.UserID,
 		&i.Title,
 		&i.Content,
+		&i.Embedding,
+		&i.EmbeddingModel,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -77,22 +86,28 @@ func (q *Queries) GetNoteByID(ctx context.Context, id string) (Note, error) {
 
 const updateNote = `-- name: UpdateNote :one
 UPDATE notes
-SET title = $1, content = $2, updated_at = $3
-WHERE id = $4
-RETURNING id, user_id, title, content, created_at, updated_at
+SET title = $1, content = $2,
+    embedding = $3, embedding_model = $4,
+    updated_at = $5
+WHERE id = $6
+RETURNING id, user_id, title, content, embedding, embedding_model, created_at, updated_at
 `
 
 type UpdateNoteParams struct {
-	Title     string
-	Content   string
-	UpdatedAt pgtype.Timestamptz
-	ID        string
+	Title          string
+	Content        string
+	Embedding      pgvector_go.Vector
+	EmbeddingModel string
+	UpdatedAt      pgtype.Timestamptz
+	ID             string
 }
 
 func (q *Queries) UpdateNote(ctx context.Context, arg UpdateNoteParams) (Note, error) {
 	row := q.db.QueryRow(ctx, updateNote,
 		arg.Title,
 		arg.Content,
+		arg.Embedding,
+		arg.EmbeddingModel,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -102,6 +117,8 @@ func (q *Queries) UpdateNote(ctx context.Context, arg UpdateNoteParams) (Note, e
 		&i.UserID,
 		&i.Title,
 		&i.Content,
+		&i.Embedding,
+		&i.EmbeddingModel,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

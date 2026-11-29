@@ -15,7 +15,6 @@ import (
 
 func newEmbedder(t *testing.T) *llm.GeminiEmbedder {
 	t.Helper()
-	requireGeminiKey(t)
 	e, cleanup, err := llm.NewGeminiEmbedder(testCfg)
 	if err != nil {
 		t.Fatalf("NewGeminiEmbedder: %v", err)
@@ -91,7 +90,6 @@ func TestGeminiEmbedder_TimeoutBoundsStalledServer(t *testing.T) {
 }
 
 func TestGeminiEmbedder_InvalidAPIKey(t *testing.T) {
-	requireGeminiKey(t)
 	cfg := *testCfg
 	cfg.Gemini.APIKey = "invalid-key"
 
@@ -101,7 +99,6 @@ func TestGeminiEmbedder_InvalidAPIKey(t *testing.T) {
 }
 
 func TestGeminiEmbedder_UnknownModel(t *testing.T) {
-	requireGeminiKey(t)
 	cfg := *testCfg
 	cfg.Gemini.EmbeddingModel = "gemini-embedding-does-not-exist"
 
@@ -178,10 +175,6 @@ func TestGeminiEmbedder_RejectsInvalidInput(t *testing.T) {
 	calls := map[string]func() error{
 		"no documents": func() error {
 			_, err := e.EmbedDocuments(ctx, nil)
-			return err
-		},
-		"document without text": func() error {
-			_, err := e.EmbedDocuments(ctx, []domain.EmbeddingDocument{{Title: "t", Text: "  "}})
 			return err
 		},
 		"too many documents": func() error {

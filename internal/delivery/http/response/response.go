@@ -44,6 +44,10 @@ func Fail(c *gin.Context, err error) {
 		Abort(c, http.StatusUnauthorized, err.Error())
 	case errors.Is(err, domain.ErrForbidden):
 		Abort(c, http.StatusForbidden, err.Error())
+	case errors.Is(err, domain.ErrEmbeddingUnavailable):
+		// The provider's error goes to the log only.
+		_ = c.Error(err)
+		Abort(c, http.StatusServiceUnavailable, domain.ErrEmbeddingUnavailable.Error())
 	default:
 		_ = c.Error(err)
 		Abort(c, http.StatusInternalServerError, "internal server error")

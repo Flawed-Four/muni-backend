@@ -9,7 +9,7 @@ const EmbeddingDimensions = 768
 // EmbeddingDocument is a text stored for retrieval.
 type EmbeddingDocument struct {
 	Title string // optional
-	Text  string
+	Text  string // may be blank, e.g. a note with only a title
 }
 
 // Embedder turns text into vectors for semantic search. Documents and queries
