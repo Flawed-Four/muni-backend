@@ -22,7 +22,8 @@ type AssistantResult struct {
 	// Actions are the changes the command made, in order. They are already
 	// saved.
 	Actions []AssistantAction
-	// Proposals are changes the assistant only proposes, at most one per note.
+	// Proposals are changes the assistant only proposes: at most one update or
+	// deletion per note and one removal per tag.
 	// Nothing of them is saved: the app asks the user to confirm each one and
 	// then calls the REST endpoint for it.
 	Proposals []AssistantProposal
@@ -50,14 +51,18 @@ type AssistantProposalType string
 const (
 	AssistantProposeUpdateNote AssistantProposalType = "update_note"
 	AssistantProposeDeleteNote AssistantProposalType = "delete_note"
+	AssistantProposeRemoveTag  AssistantProposalType = "remove_tag"
 )
 
-// AssistantProposal is a change to an existing note that the user has to
-// confirm.
+// AssistantProposal is a change to an existing note or tag that the user has
+// to confirm.
 type AssistantProposal struct {
 	Type AssistantProposalType
-	// Note is the note as it is now.
+	// Note is the note as it is now; for AssistantProposeRemoveTag, the note
+	// the tag is on.
 	Note *Note
+	// Tag is the tag to remove; nil for other types.
+	Tag *NoteTag
 	// NewTitle and NewContent are the whole note after an update; empty for
 	// other types.
 	NewTitle   string

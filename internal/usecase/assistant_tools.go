@@ -21,6 +21,7 @@ const (
 
 	toolProposeUpdateNote = "propose_update_note"
 	toolProposeDeleteNote = "propose_delete_note"
+	toolProposeRemoveTag  = "propose_remove_tag"
 )
 
 // proposedStatus tells the model that a proposal changed nothing.
@@ -105,6 +106,14 @@ var assistantTools = []domain.LLMTool{
 			"note_id": stringSchema("The note's id, as returned by another tool."),
 		}, "note_id"),
 	},
+	{
+		Name: toolProposeRemoveTag,
+		Description: "Proposes removing a tag from one of the user's notes. Nothing is removed: the app shows the proposal and the user confirms it. " +
+			"Take the tag's id from the tags of the note, as returned by another tool.",
+		Parameters: objectSchema(map[string]any{
+			"tag_id": stringSchema("The tag's id, from a note's tags."),
+		}, "tag_id"),
+	},
 }
 
 func objectSchema(properties map[string]any, required ...string) map[string]any {
@@ -167,6 +176,8 @@ func (r *assistantRun) dispatch(ctx context.Context, name string, args toolArgs)
 		return r.proposeUpdateNote(ctx, args)
 	case toolProposeDeleteNote:
 		return r.proposeDeleteNote(ctx, args)
+	case toolProposeRemoveTag:
+		return r.proposeRemoveTag(ctx, args)
 	}
 	return nil, toolErrorf("unknown tool %q", name)
 }
@@ -341,7 +352,7 @@ func (r *assistantRun) proposeUpdateNote(ctx context.Context, args toolArgs) (an
 
 	// An earlier update proposal for the note is the base, so two appends add up.
 	title, content := note.Title, note.Content
-	if i := r.proposalFor(note.ID); i >= 0 && r.proposals[i].Type == domain.AssistantProposeUpdateNote {
+	if i := r.proposalFor(domain.AssistantProposal{Note: note}); i >= 0 && r.proposals[i].Type == domain.AssistantProposeUpdateNote {
 		title, content = r.proposals[i].NewTitle, r.proposals[i].NewContent
 	}
 	if hasTitle {
@@ -385,20 +396,49 @@ func (r *assistantRun) proposeDeleteNote(ctx context.Context, args toolArgs) (an
 	return map[string]any{"status": proposedStatus, "note_id": note.ID, "title": note.Title}, nil
 }
 
-// proposalFor returns the index of the proposal for a note, or -1.
-func (r *assistantRun) proposalFor(noteID string) int {
-	for i, p := range r.proposals {
-		if p.Note.ID == noteID {
+func (r *assistantRun) proposeRemoveTag(ctx context.Context, args toolArgs) (any, error) {
+	id, err := args.requiredString("tag_id")
+	if err != nil {
+		return nil, err
+	}
+	tag, err := r.tags.GetByID(ctx, r.userID, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, toolErrorf("the user has no tag with id %q", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	note, ok := r.seen[tag.NoteID]
+	if !ok {
+		if note, err = r.notes.GetByID(ctx, r.userID, tag.NoteID); err != nil {
+			return nil, err
+		}
+		note = r.remember(note)
+	}
+
+	if err := r.propose(domain.AssistantProposal{Type: domain.AssistantProposeRemoveTag, Note: note, Tag: tag}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"status": proposedStatus, "note_id": note.ID, "tag": toolTag{ID: tag.ID, Title: tag.Title}}, nil
+}
+
+// proposalFor returns the index of the proposal that p would replace, or -1:
+// the update or deletion of the same note, or the removal of the same tag.
+func (r *assistantRun) proposalFor(p domain.AssistantProposal) int {
+	for i, old := range r.proposals {
+		switch {
+		case p.Tag == nil && old.Tag == nil && old.Note.ID == p.Note.ID,
+			p.Tag != nil && old.Tag != nil && old.Tag.ID == p.Tag.ID:
 			return i
 		}
 	}
 	return -1
 }
 
-// propose keeps one proposal per note: a later one replaces the earlier and
-// costs nothing more.
+// propose keeps one proposal per note and one per tag: a later one replaces
+// the earlier and costs nothing more.
 func (r *assistantRun) propose(p domain.AssistantProposal) error {
-	if i := r.proposalFor(p.Note.ID); i >= 0 {
+	if i := r.proposalFor(p); i >= 0 {
 		r.proposals[i] = p
 		return nil
 	}

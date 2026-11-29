@@ -28,7 +28,7 @@ func NewAssistantHandler(assistant *usecase.AssistantUsecase) *AssistantHandler 
 // Command godoc
 //
 //	@Summary		Carry out a command about notes
-//	@Description	The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in "actions" are already saved. Changes to and deletions of existing notes are only returned in "proposals": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.
+//	@Description	The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in "actions" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in "proposals": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.
 //	@Tags			assistant
 //	@Accept			json
 //	@Produce		json

@@ -22,7 +22,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved. Changes to and deletions of existing notes are only returned in \"proposals\": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.",
+                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in \"proposals\": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.",
                 "consumes": [
                     "application/json"
                 ],
@@ -976,10 +976,18 @@ const docTemplate = `{
                     "example": "susu, roti\ntelur"
                 },
                 "current": {
-                    "description": "Current is the note as it was when proposed. If its updated_at no longer matches, the note was edited since.",
+                    "description": "Current is the note as it was when proposed (for remove_tag, the note the tag is on). If its updated_at no\nlonger matches, the note was edited since.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/dto.NoteResponse"
+                        }
+                    ]
+                },
+                "tag": {
+                    "description": "Tag is the tag to remove; only for remove_tag.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteTagResponse"
                         }
                     ]
                 },
@@ -992,7 +1000,8 @@ const docTemplate = `{
                     "type": "string",
                     "enum": [
                         "update_note",
-                        "delete_note"
+                        "delete_note",
+                        "remove_tag"
                     ],
                     "example": "update_note"
                 }
@@ -1016,7 +1025,7 @@ const docTemplate = `{
                     }
                 },
                 "proposals": {
-                    "description": "Proposals are changes nothing has made yet, at most one per note. Show each to the user and, once confirmed,\nsend it: update_note with PUT /notes/{current.id} and the title and content given here, delete_note with\nDELETE /notes/{current.id}.",
+                    "description": "Proposals are changes nothing has made yet. Show each to the user and, once confirmed, send it: update_note\nwith PUT /notes/{current.id} and the title and content given here, delete_note with DELETE /notes/{current.id},\nremove_tag with DELETE /tags/{tag.id}.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/dto.AssistantProposalResponse"

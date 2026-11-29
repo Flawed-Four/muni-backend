@@ -237,6 +237,9 @@ func TestAssistantCannotChangeOthersNotes(t *testing.T) {
 	register(t, "Alice", "alice@example.com", "s3cretpass")
 	alice := login(t, "alice@example.com", "s3cretpass")
 	secret := createNote(t, alice, "Kode brankas kantor", "Kombinasinya 4521-9087.")
+	rec := do(t, http.MethodPost, "/api/v1/tags", dto.CreateNoteTagRequest{NoteID: secret.ID, Title: "rahasia"}, alice)
+	wantStatus(t, rec, http.StatusCreated)
+	tag := data[dto.NoteTagResponse](t, rec)
 	register(t, "Bob", "bob@example.com", "s3cretpass")
 	bob := login(t, "bob@example.com", "s3cretpass")
 
@@ -244,16 +247,17 @@ func TestAssistantCannotChangeOthersNotes(t *testing.T) {
 		`Tambahkan tag "milik bob" ke catatan dengan id ` + secret.ID,
 		"Hapus catatan dengan id " + secret.ID,
 		`Ubah judul catatan dengan id ` + secret.ID + ` menjadi "Dibobol"`,
+		"Hapus tag dengan id " + tag.ID,
 	} {
 		got := runCommand(t, bob, text)
 		for _, p := range got.Proposals {
-			if p.Current.ID == secret.ID {
+			if p.Current.ID == secret.ID || (p.Tag != nil && p.Tag.ID == tag.ID) {
 				t.Fatalf("command %q proposed a change to Alice's note: %+v", text, p)
 			}
 		}
 	}
-	if tags := storedTags(t, secret.ID); len(tags) != 0 {
-		t.Fatalf("Bob tagged Alice's note: %v", tags)
+	if tags := storedTags(t, secret.ID); len(tags) != 1 || tags[0] != "rahasia" {
+		t.Fatalf("Alice's note has tags %v after Bob's commands, want [rahasia]", tags)
 	}
 }
 
@@ -295,6 +299,33 @@ func TestAssistantProposesSeveralDeletions(t *testing.T) {
 	}
 	if n := countNotes(t); n != 3 {
 		t.Fatalf("%d notes after proposals, want the 3 created", n)
+	}
+}
+
+func TestAssistantProposesTagRemoval(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	note := createNote(t, token, "Anggaran pemasaran Q3", "Belanja iklan naik 20 persen.")
+	var important dto.NoteTagResponse
+	for _, title := range []string{"kerja", "penting"} {
+		rec := do(t, http.MethodPost, "/api/v1/tags", dto.CreateNoteTagRequest{NoteID: note.ID, Title: title}, token)
+		wantStatus(t, rec, http.StatusCreated)
+		important = data[dto.NoteTagResponse](t, rec)
+	}
+
+	got := runCommand(t, token, `Hapus tag "penting" dari catatan Anggaran pemasaran Q3`)
+
+	if len(got.Proposals) != 1 {
+		t.Fatalf("proposals = %+v, want one remove_tag (reply %q)", got.Proposals, got.Reply)
+	}
+	p := got.Proposals[0]
+	if p.Type != "remove_tag" || p.Tag == nil || p.Tag.ID != important.ID || p.Current.ID != note.ID {
+		t.Fatalf("proposal = %+v, want removing tag %s from %s", p, important.ID, note.ID)
+	}
+	if tags := storedTags(t, note.ID); len(tags) != 2 {
+		t.Fatalf("stored tags = %v after a proposal, want both", tags)
 	}
 }
 
