@@ -56,7 +56,7 @@ delivery/http ──► usecase ──► domain ◄── repository/postgres
 | `internal/di/wire_gen.go` | `internal/di/wire.go` | `make wire` |
 | `docs/` (Swagger) | `@` annotations on handlers and `cmd/api/main.go` | `make swag` |
 
-`internal/delivery/http/router.go` imports `docs` for its side effect, so the project does not build until `docs/` exists. sqlc maps `uuid` to Go `string`; `down.sql` files are ignored by sqlc.
+`internal/delivery/http/router.go` imports `docs` for its side effect, so the project does not build until `docs/` exists. sqlc maps `uuid` to Go `string`; `down.sql` files are ignored by sqlc. `sqlc/notes.go` and `sqlc/note_tags.go` are the exception: hand-written queries that sqlc leaves alone (`GetNotes`/`CountNotes` build their filter at runtime). Put static queries in `db/queries` instead.
 
 ## Testing
 

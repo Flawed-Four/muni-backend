@@ -1,42 +1,13 @@
+// Hand-written: GetNotes and CountNotes build their WHERE clause at runtime,
+// which sqlc cannot generate. The static note queries are in
+// db/queries/notes.sql.
+
 package sqlc
 
 import (
 	"context"
 	"fmt"
-	"time"
 )
-
-type CreateNoteParams struct {
-	UserID    string
-	Title     string
-	Content   string
-	UpdatedAt time.Time
-}
-
-type UpdateNoteParams struct {
-	ID        string
-	Title     string
-	Content   string
-	UpdatedAt time.Time
-}
-
-func (q *Queries) CreateNote(ctx context.Context, arg CreateNoteParams) (*Note, error) {
-	query := `-- name: CreateNote :one
-				INSERT INTO notes (user_id, title, content, updated_at)
-				VALUES ($1, $2, $3, $4)
-				RETURNING id, user_id, title, content, created_at, updated_at`
-	if arg.UpdatedAt.IsZero() {
-		arg.UpdatedAt = time.Now()
-	}
-	row := q.db.QueryRow(ctx, query, arg.UserID, arg.Title, arg.Content, arg.UpdatedAt)
-
-	var n Note
-	if err := row.Scan(&n.ID, &n.UserID, &n.Title, &n.Content, &n.CreatedAt, &n.UpdatedAt); err != nil {
-		return nil, err
-	}
-
-	return &n, nil
-}
 
 func (q *Queries) GetNotes(ctx context.Context, filter map[string]interface{}) ([]Note, error) {
 	query := `-- name: GetNotes :many
@@ -112,51 +83,4 @@ func (q *Queries) CountNotes(ctx context.Context, filter map[string]interface{})
 	}
 
 	return n, nil
-}
-
-func (q *Queries) GetNoteByID(ctx context.Context, id string) (*Note, error) {
-	query := `-- name: GetNoteByID :one
-				SELECT id, user_id, title, content, created_at, updated_at
-				FROM notes
-				WHERE id = $1`
-
-	row := q.db.QueryRow(ctx, query, id)
-	var n Note
-	if err := row.Scan(&n.ID, &n.UserID, &n.Title, &n.Content, &n.CreatedAt, &n.UpdatedAt); err != nil {
-		return nil, err
-	}
-
-	return &n, nil
-}
-
-func (q *Queries) UpdateNote(ctx context.Context, arg UpdateNoteParams) (*Note, error) {
-	query := `-- name: UpdateNote :one
-				UPDATE notes
-				SET title = $1, content = $2, updated_at = $3
-				WHERE id = $4
-				RETURNING id, user_id, title, content, created_at, updated_at`
-
-	if arg.UpdatedAt.IsZero() {
-		arg.UpdatedAt = time.Now()
-	}
-
-	row := q.db.QueryRow(ctx, query, arg.Title, arg.Content, arg.UpdatedAt, arg.ID)
-	var n Note
-	if err := row.Scan(&n.ID, &n.UserID, &n.Title, &n.Content, &n.CreatedAt, &n.UpdatedAt); err != nil {
-		return nil, err
-	}
-
-	return &n, nil
-}
-
-func (q *Queries) DeleteNote(ctx context.Context, id string) error {
-	query := `-- name: DeleteNote :exec
-				DELETE FROM notes
-				WHERE id = $1`
-
-	if _, err := q.db.Exec(ctx, query, id); err != nil {
-		return err
-	}
-
-	return nil
 }

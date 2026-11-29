@@ -2,8 +2,10 @@ package postgres
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Flawed-Four/muni-backend/internal/domain"
@@ -25,12 +27,12 @@ func (r *NoteRepository) Create(ctx context.Context, note *domain.Note) (*domain
 		UserID:    note.UserID,
 		Title:     note.Title,
 		Content:   note.Content,
-		UpdatedAt: note.UpdatedAt,
+		UpdatedAt: updatedAt(note.UpdatedAt),
 	})
 	if err != nil {
 		return nil, mapNoteErr(err, "create note")
 	}
-	return toDomainNote(row), nil
+	return toDomainNote(&row), nil
 }
 
 func (r *NoteRepository) GetByID(ctx context.Context, id string) (*domain.Note, error) {
@@ -38,7 +40,7 @@ func (r *NoteRepository) GetByID(ctx context.Context, id string) (*domain.Note, 
 	if err != nil {
 		return nil, mapNoteErr(err, "get note by id")
 	}
-	return toDomainNote(row), nil
+	return toDomainNote(&row), nil
 }
 
 func (r *NoteRepository) List(ctx context.Context, filter domain.NoteFilter) ([]*domain.Note, int, error) {
@@ -79,12 +81,12 @@ func (r *NoteRepository) Update(ctx context.Context, note *domain.Note) (*domain
 		ID:        note.ID,
 		Title:     note.Title,
 		Content:   note.Content,
-		UpdatedAt: note.UpdatedAt,
+		UpdatedAt: updatedAt(note.UpdatedAt),
 	})
 	if err != nil {
 		return nil, mapNoteErr(err, "update note")
 	}
-	return toDomainNote(row), nil
+	return toDomainNote(&row), nil
 }
 
 func (r *NoteRepository) Delete(ctx context.Context, id string) error {
@@ -99,6 +101,14 @@ func mapNoteErr(err error, op string) error {
 		return domain.ErrNotFound
 	}
 	return mapErr(err, op)
+}
+
+// updatedAt treats a zero time as now.
+func updatedAt(t time.Time) pgtype.Timestamptz {
+	if t.IsZero() {
+		t = time.Now()
+	}
+	return pgtype.Timestamptz{Time: t, Valid: true}
 }
 
 func toDomainNote(row *sqlc.Note) *domain.Note {
