@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -69,6 +70,37 @@ func inbox(t *testing.T) []mailpitMessage {
 	var list struct{ Messages []mailpitMessage }
 	mailpitGet(t, "/api/v1/messages", &list)
 	return list.Messages
+}
+
+// latestMailTo returns the newest message to address, read in full. The inbox
+// lists the newest messages first, so a test that has just caused a mail gets
+// that one even if earlier tests mailed the same address.
+func latestMailTo(t *testing.T, address string) mailpitMessage {
+	t.Helper()
+	for _, m := range inbox(t) {
+		for _, to := range m.To {
+			if strings.EqualFold(to.Address, address) {
+				var full mailpitMessage
+				mailpitGet(t, "/api/v1/message/"+m.ID, &full)
+				return full
+			}
+		}
+	}
+	t.Fatalf("no mail to %s in the inbox", address)
+	return mailpitMessage{}
+}
+
+var otpPattern = regexp.MustCompile(`\b\d{6}\b`)
+
+// mailedCode returns the verification code in the newest message to address.
+func mailedCode(t *testing.T, address string) string {
+	t.Helper()
+	msg := latestMailTo(t, address)
+	code := otpPattern.FindString(msg.Text)
+	if code == "" {
+		t.Fatalf("no 6-digit code in the mail to %s: %q", address, msg.Text)
+	}
+	return code
 }
 
 func newSender(t *testing.T) *email.SMTPSender {
@@ -186,6 +218,28 @@ func TestSMTPSender_CanceledContext(t *testing.T) {
 	}
 	if n := len(inbox(t)); n != 0 {
 		t.Fatalf("inbox has %d messages, want 0", n)
+	}
+}
+
+// A server that cannot be reached is a provider failure, which the delivery
+// layer answers with 503; an invalid message is not.
+func TestSMTPSender_UnreachableServerIsEmailUnavailable(t *testing.T) {
+	cfg := *testCfg
+	cfg.SMTP.Host = "127.0.0.1"
+	cfg.SMTP.Port = closedPort(t)
+	sender, err := email.NewSMTPSender(&cfg)
+	if err != nil {
+		t.Fatalf("NewSMTPSender: %v", err)
+	}
+
+	err = sender.Send(context.Background(), domain.Email{To: "user@example.com", Subject: "Halo", Text: "Isi pesan"})
+	if !errors.Is(err, domain.ErrEmailUnavailable) {
+		t.Fatalf("Send error = %v, want domain.ErrEmailUnavailable", err)
+	}
+
+	err = sender.Send(context.Background(), domain.Email{To: "user@example.com", Subject: "Halo"})
+	if err == nil || errors.Is(err, domain.ErrEmailUnavailable) {
+		t.Fatalf("Send of an invalid message: error = %v, want a non-sentinel error", err)
 	}
 }
 

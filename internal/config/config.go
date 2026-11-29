@@ -12,14 +12,15 @@ import (
 )
 
 type Config struct {
-	App       AppConfig
-	Log       LogConfig
-	DB        DBConfig
-	Session   SessionConfig
-	SMTP      SMTPConfig
-	Redis     RedisConfig
-	Gemini    GeminiConfig
-	Assistant AssistantConfig
+	App          AppConfig
+	Log          LogConfig
+	DB           DBConfig
+	Session      SessionConfig
+	Registration RegistrationConfig
+	SMTP         SMTPConfig
+	Redis        RedisConfig
+	Gemini       GeminiConfig
+	Assistant    AssistantConfig
 }
 
 type AppConfig struct {
@@ -52,6 +53,21 @@ type DBConfig struct {
 
 type SessionConfig struct {
 	TTL time.Duration `env:"SESSION_TTL" envDefault:"24h"`
+}
+
+// RegistrationConfig bounds the one-time codes that verify the email of a new
+// account. A registration waits in Redis until its code is entered, so OTPTTL
+// is also how long it can be completed. usecase.NewAuthUsecase validates it.
+type RegistrationConfig struct {
+	// OTPTTL is how long a code, and the registration waiting for it, stays valid.
+	OTPTTL time.Duration `env:"REGISTER_OTP_TTL" envDefault:"10m"`
+	// MaxAttempts is the number of wrong codes after which the registration is dropped.
+	MaxAttempts int `env:"REGISTER_OTP_MAX_ATTEMPTS" envDefault:"5"`
+	// ResendCooldown is the wait between two codes of one registration.
+	ResendCooldown time.Duration `env:"REGISTER_OTP_RESEND_COOLDOWN" envDefault:"60s"`
+	// MaxSends caps the codes mailed to one address per SendWindow, whoever asks.
+	MaxSends   int           `env:"REGISTER_OTP_MAX_SENDS" envDefault:"5"`
+	SendWindow time.Duration `env:"REGISTER_OTP_SEND_WINDOW" envDefault:"1h"`
 }
 
 // SMTPConfig describes the outgoing mail relay. Nothing here is marked required

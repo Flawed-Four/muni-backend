@@ -22,4 +22,16 @@ var (
 	ErrConversationBusy = errors.New("conversation is busy with another command")
 	// ErrRateLimited means the user sent more assistant commands than the limit allows for now.
 	ErrRateLimited = errors.New("too many commands, try again later")
+	// ErrEmailUnavailable means the mail server failed or could not be reached.
+	ErrEmailUnavailable = errors.New("email service unavailable")
+	// ErrVerificationNotFound means a pending registration is unknown, expired, used or dropped.
+	ErrVerificationNotFound = errors.New("verification not found or expired")
+	// ErrInvalidVerificationCode means the code is not the current code of the registration.
+	ErrInvalidVerificationCode = errors.New("invalid verification code")
+	// ErrTooManyAttempts means too many wrong codes were entered; the registration is dropped.
+	ErrTooManyAttempts = errors.New("too many invalid codes, register again")
+	// ErrResendTooSoon means the registration's last code was sent less than the cooldown ago.
+	ErrResendTooSoon = errors.New("wait before requesting another code")
+	// ErrTooManyVerificationEmails means the address was sent as many codes as the limit allows for now.
+	ErrTooManyVerificationEmails = errors.New("too many verification emails to this address, try again later")
 )

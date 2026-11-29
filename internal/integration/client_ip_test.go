@@ -32,9 +32,7 @@ func newTestHandler(t *testing.T, change func(*config.Config)) http.Handler {
 // It also checks that the request log line has the same ip.
 func loginIP(t *testing.T, h http.Handler, headers map[string]string) string {
 	t.Helper()
-	if _, err := testPool.Exec(context.Background(), "DELETE FROM sessions"); err != nil {
-		t.Fatalf("delete sessions: %v", err)
-	}
+	deleteSessions(t)
 	logs := captureLogs(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
