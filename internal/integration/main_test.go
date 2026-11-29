@@ -144,11 +144,13 @@ func loadTestConfig() *config.Config {
 		},
 		// Only TEST_GEMINI_API_KEY is read, so a key in .env is never billed by tests.
 		Gemini: config.GeminiConfig{
-			APIKey:        os.Getenv("TEST_GEMINI_API_KEY"),
-			Model:         getenv("TEST_GEMINI_MODEL", "gemini-3.5-flash-lite"),
-			ThinkingLevel: "low",
-			Timeout:       60 * time.Second,
-			MaxRetries:    2,
+			APIKey:           os.Getenv("TEST_GEMINI_API_KEY"),
+			Model:            getenv("TEST_GEMINI_MODEL", "gemini-3.5-flash-lite"),
+			ThinkingLevel:    "low",
+			Timeout:          60 * time.Second,
+			MaxRetries:       2,
+			EmbeddingModel:   getenv("TEST_GEMINI_EMBEDDING_MODEL", "gemini-embedding-2"),
+			EmbeddingTimeout: 15 * time.Second,
 		},
 	}
 }

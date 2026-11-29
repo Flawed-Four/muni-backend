@@ -1,4 +1,5 @@
-// Package llm calls Gemini through the Interactions API.
+// Package llm calls Gemini: the Interactions API to generate text and
+// embedContent to embed it.
 package llm
 
 import (
