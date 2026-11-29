@@ -222,6 +222,12 @@ func (r *assistantRun) createNote(ctx context.Context, args toolArgs) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	// A model that repeats a call must not get a second copy of the note.
+	for _, a := range r.actions {
+		if a.Type == domain.AssistantNoteCreated && a.Note.Title == title && a.Note.Content == content {
+			return map[string]any{"status": "already created by this command, not created again", "note": r.toolNote(a.Note, fullNoteRunes)}, nil
+		}
+	}
 	if err := r.write(); err != nil {
 		return nil, err
 	}

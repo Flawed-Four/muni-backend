@@ -109,7 +109,7 @@ func TestAssistantShowsNotes(t *testing.T) {
 
 	ids := noteIDs(got.Notes)
 	if !slices.Contains(ids, budget.ID) || slices.Contains(ids, recipe.ID) {
-		t.Fatalf("shown notes = %v, want the budget note %s and not the recipe", ids, budget.ID)
+		t.Fatalf("shown notes = %v, want the budget note %s and not the recipe (reply %q)", ids, budget.ID, got.Reply)
 	}
 	if got.Reply == "" {
 		t.Fatal("empty reply")
@@ -152,7 +152,7 @@ func TestAssistantCreatesNote(t *testing.T) {
 
 	notes := storedNotes(t)
 	if len(notes) != 1 {
-		t.Fatalf("%d notes in the database, want 1: %+v", len(notes), notes)
+		t.Fatalf("%d notes in the database, want 1: %+v (reply %q)", len(notes), notes, got.Reply)
 	}
 	n := notes[0]
 	if n.UserID != alice.ID || !containsFold(n.Title, "belanja") || !containsFold(n.Content, "susu") || !containsFold(n.Content, "telur") {
@@ -174,7 +174,7 @@ func TestAssistantCreatesSeveralNotes(t *testing.T) {
 
 	notes := storedNotes(t)
 	if len(notes) != 2 {
-		t.Fatalf("%d notes in the database, want 2: %+v", len(notes), notes)
+		t.Fatalf("%d notes in the database, want 2: %+v (reply %q)", len(notes), notes, got.Reply)
 	}
 	var titles, stored []string
 	for _, n := range notes {
@@ -204,7 +204,7 @@ func TestAssistantAddsTag(t *testing.T) {
 	got := runCommand(t, token, `Tambahkan tag "kerja" ke catatan Anggaran pemasaran Q3`)
 
 	if tags := storedTags(t, budget.ID); len(tags) != 1 || !strings.EqualFold(tags[0], "kerja") {
-		t.Fatalf("budget note tags = %v, want [kerja]", tags)
+		t.Fatalf("budget note tags = %v, want [kerja] (reply %q)", tags, got.Reply)
 	}
 	if tags := storedTags(t, recipe.ID); len(tags) != 0 {
 		t.Fatalf("recipe note tags = %v, want none", tags)
@@ -249,11 +249,9 @@ func TestAssistantWriteLimit(t *testing.T) {
 		Text: `Buat tiga catatan terpisah berjudul "Satu", "Dua" dan "Tiga", masing-masing berisi "tes"`,
 	})
 	wantStatus(t, rec, http.StatusOK)
-	if n := countNotes(t); n != 1 {
-		t.Fatalf("%d notes with a limit of 1 write, want 1", n)
-	}
-	if got := data[dto.AssistantResponse](t, rec); len(got.Actions) != 1 {
-		t.Fatalf("actions = %+v, want 1", got.Actions)
+	got := data[dto.AssistantResponse](t, rec)
+	if n := countNotes(t); n != 1 || len(got.Actions) != 1 {
+		t.Fatalf("%d notes and actions %+v with a limit of 1 write, want 1 (reply %q)", n, got.Actions, got.Reply)
 	}
 }
 

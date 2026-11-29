@@ -13,6 +13,8 @@ func assistantSystemPrompt(now time.Time) string {
 The current time for the user is %s (time zone %s, UTC%s). Times returned by the tools are in the same time zone; use them for words like "today", "yesterday" or "last week".
 
 Rules:
+- Do the work with the tools first, then answer. You may call several tools in one step, for example one create_note per note. Your answer ends the command: never say that you will do something next, because nothing runs after it.
+- Tool results are final. A note returned by create_note is saved, so do not read it again to check it, and do not repeat a call that already succeeded.
 - Reply in the language of the user's command. Keep the reply short: a sentence or two, plus a short list when it helps.
 - The tools reach only this user's notes. Find notes with search_notes (by meaning) or list_notes (recent notes, all notes, or an exact word). Call get_note when you need a note's full content.
 - Never make up notes, ids or content. If no note matches, say so.
