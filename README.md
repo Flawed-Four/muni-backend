@@ -189,6 +189,7 @@ Beberapa hal yang perlu diperhatikan:
 - **Audio dikirim inline**, maksimal sekitar 14 MB data mentah per request (batas request Gemini 20 MB setelah base64). Format: wav, mp3, aiff, aac, ogg, flac, mpeg, m4a, l16, opus, alaw, mulaw, webm; parameter seperti `audio/webm;codecs=opus` dan nama alternatif seperti `audio/mp4` (Safari) diterima. Audio dihitung 32 token per detik.
 - **Hasil fungsi dikirim sebagai teks JSON**, jadi `Result` boleh berupa nilai apa pun yang bisa di-`json.Marshal`.
 - Request yang gagal karena 408/409/429/5xx diulang sampai `GEMINI_MAX_RETRIES` kali. Jika server sebenarnya sudah memproses request pertama, interaksinya bisa tercatat dua kali.
+- **Gagal di sisi Gemini** (termasuk setelah semua retry) dikembalikan sebagai `domain.ErrLanguageModelUnavailable`, yang dijawab 503 oleh `response.Fail`. Request yang tidak valid dari kode kita sendiri tidak dibungkus sentinel itu, jadi tetap menjadi 500.
 
 | Env | Default | Keterangan |
 |---|---|---|

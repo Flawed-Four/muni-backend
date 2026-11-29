@@ -12,4 +12,6 @@ var (
 	ErrForbidden          = errors.New("forbidden")
 	// ErrEmbeddingUnavailable means the embedding provider failed or could not be reached.
 	ErrEmbeddingUnavailable = errors.New("embedding service unavailable")
+	// ErrLanguageModelUnavailable means the language model provider failed or could not be reached.
+	ErrLanguageModelUnavailable = errors.New("language model service unavailable")
 )

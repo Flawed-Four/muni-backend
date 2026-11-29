@@ -108,15 +108,15 @@ func (g *Gemini) Generate(ctx context.Context, req domain.LLMRequest) (*domain.L
 		Body: operations.NewCreateInteractionRequestBody(body),
 	}, g.retries)
 	if err != nil {
-		return nil, fmt.Errorf("gemini generate: %w", err)
+		return nil, fmt.Errorf("gemini generate: %w: %w", domain.ErrLanguageModelUnavailable, err)
 	}
 	if res.Interaction == nil {
-		return nil, errors.New("gemini generate: empty response")
+		return nil, fmt.Errorf("gemini generate: %w: empty response", domain.ErrLanguageModelUnavailable)
 	}
 
 	out, err := toResponse(res.Interaction)
 	if err != nil {
-		return nil, fmt.Errorf("gemini generate: %w", err)
+		return nil, fmt.Errorf("gemini generate: %w: %w", domain.ErrLanguageModelUnavailable, err)
 	}
 	return out, nil
 }

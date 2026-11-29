@@ -48,6 +48,9 @@ func Fail(c *gin.Context, err error) {
 		// The provider's error goes to the log only.
 		_ = c.Error(err)
 		Abort(c, http.StatusServiceUnavailable, domain.ErrEmbeddingUnavailable.Error())
+	case errors.Is(err, domain.ErrLanguageModelUnavailable):
+		_ = c.Error(err)
+		Abort(c, http.StatusServiceUnavailable, domain.ErrLanguageModelUnavailable.Error())
 	default:
 		_ = c.Error(err)
 		Abort(c, http.StatusInternalServerError, "internal server error")

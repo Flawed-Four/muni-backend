@@ -106,7 +106,7 @@ Mailpit in the suite runs plaintext without auth, so the TLS and AUTH paths of `
 
 - Audio is sent inline only (base64). The raw total per request is capped at 14 MB so the request stays under Gemini's 20 MB limit. MIME parameters are stripped and common aliases (`audio/mp4`, `audio/x-wav`, ...) are mapped before checking the SDK's list.
 
-- The Interactions client retries 408/409/429/5xx and connection errors up to `GEMINI_MAX_RETRIES`. A retried create can be billed and stored twice. `GEMINI_TIMEOUT` is the `http.Client` timeout, so it bounds each attempt, not the whole retry loop.
+- The Interactions client retries 408/409/429/5xx and connection errors up to `GEMINI_MAX_RETRIES`. A retried create can be billed and stored twice. `GEMINI_TIMEOUT` is the `http.Client` timeout, so it bounds each attempt, not the whole retry loop. A provider failure (an API error after the retries, an empty or failed interaction) wraps `ErrLanguageModelUnavailable` (503); our own request validation does not.
 
 - `NoteUsecase` embeds title and content (`EmbedDocuments`) on every create and update before writing, so the app needs `GEMINI_API_KEY` and refuses to boot when `NewGeminiEmbedder`'s `Models.Get` check fails. If embedding fails nothing is written and the request gets 503 with only the `ErrEmbeddingUnavailable` message; Gemini's error goes to the request log line. Each create and update waits for one Gemini round trip (plus retries).
 
