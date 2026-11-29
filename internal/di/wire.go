@@ -15,7 +15,6 @@ import (
 	"github.com/Flawed-Four/muni-backend/internal/infrastructure/kvstore"
 	"github.com/Flawed-Four/muni-backend/internal/infrastructure/llm"
 	"github.com/Flawed-Four/muni-backend/internal/infrastructure/security"
-	"github.com/Flawed-Four/muni-backend/internal/infrastructure/vectorstore"
 	"github.com/Flawed-Four/muni-backend/internal/repository/postgres"
 	"github.com/Flawed-Four/muni-backend/internal/usecase"
 )
@@ -32,8 +31,6 @@ var infraSet = wire.NewSet(
 	kvstore.NewRedisClient,
 	kvstore.NewRedisStore,
 	wire.Bind(new(domain.KeyValueStore), new(*kvstore.RedisStore)),
-	vectorstore.NewChromaStore,
-	wire.Bind(new(domain.VectorStore), new(*vectorstore.ChromaStore)),
 	llm.NewGemini,
 	wire.Bind(new(domain.LanguageModel), new(*llm.Gemini)),
 	llm.NewGeminiEmbedder,
