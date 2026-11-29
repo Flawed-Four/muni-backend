@@ -1,6 +1,6 @@
 # muni-backend
 
-Backend Muni — Go, Gin, PostgreSQL (pgx + sqlc), Redis, ChromaDB, Google Wire, Swagger.
+Backend Muni — Go, Gin, PostgreSQL (pgx + sqlc + pgvector), Gemini, Redis, ChromaDB, Google Wire, Swagger.
 
 ## Arsitektur
 
@@ -9,10 +9,10 @@ Clean architecture; dependency selalu mengarah ke dalam:
 ```
 delivery/http ──► usecase ──► domain ◄── repository/postgres
                                   ▲
-                                  └──── infrastructure (session token, bcrypt, db, smtp, redis, chroma)
+                                  └──── infrastructure (session token, bcrypt, db, smtp, redis, chroma, gemini)
 ```
 
-- `internal/domain` — entity, interface (repository, token, hasher, email, key-value store, vector store), error. Tidak mengimpor layer lain.
+- `internal/domain` — entity, interface (repository, token, hasher, email, key-value store, vector store, LLM, embedder), error. Tidak mengimpor layer lain.
 - `internal/usecase` — logika aplikasi, hanya bergantung pada `domain`.
 - `internal/repository`, `internal/infrastructure` — implementasi interface domain.
 - `internal/delivery/http` — handler Gin, middleware, router, DTO.
@@ -22,7 +22,7 @@ delivery/http ──► usecase ──► domain ◄── repository/postgres
 ## Menjalankan
 
 ```bash
-cp .env.example .env        # atur SESSION_TTL bila perlu
+cp .env.example .env        # isi GEMINI_API_KEY (wajib); atur SESSION_TTL bila perlu
 make docker-up              # Postgres + migrasi + Mailpit + Redis + Chroma
 make run                    # API di :8080
 ```
@@ -37,7 +37,7 @@ Mailpit UI: http://localhost:8025
 
 Vercel menjalankan `cmd/api/main.go` sebagai server Go biasa. `vercel.json` memilih preset `go` (masih [Beta](https://vercel.com/docs/functions/runtimes/go)) dan region `sin1` (Singapura). `Dockerfile` tidak dipakai, dan `.vercelignore` menjaga `.env` tidak ikut terunggah.
 
-1. Siapkan PostgreSQL yang bisa diakses dari internet, misalnya Neon atau Supabase.
+1. Siapkan PostgreSQL yang bisa diakses dari internet dan menyediakan extension pgvector, misalnya Neon atau Supabase. Migrasi memasang extension `vector` sendiri.
 2. Jalankan migrasi dengan koneksi langsung (bukan pooler). Aplikasi tidak menjalankannya sendiri.
 
    ```bash
@@ -52,6 +52,7 @@ Vercel menjalankan `cmd/api/main.go` sebagai server Go biasa. `vercel.json` memi
    | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | dari penyedia database |
    | `DB_SSLMODE` | `require` |
    | `TRUSTED_PLATFORM` | `X-Real-IP` |
+   | `GEMINI_API_KEY` | dari [Google AI Studio](https://aistudio.google.com/apikey); wajib, aplikasi tidak mau start tanpanya |
 
 4. Samakan `regions` di `vercel.json` dengan region database.
 5. Setelah deploy, cek `/api/v1/health`.
@@ -61,7 +62,17 @@ Yang perlu diperhatikan:
 - **Koneksi database.** Setiap instance punya pool sendiri, jadi pakai connection pooler. Pooler mode *transaction* bisa bentrok dengan prepared statement bawaan pgx; pastikan penyedianya mendukung, atau pakai mode *session*.
 - **IP klien.** Vercel mengisi `X-Real-IP` dengan IP klien ([request headers](https://vercel.com/docs/headers/request-headers)). Jangan pakai nilai ini di hosting lain (lihat [IP klien dan proxy](#ip-klien-dan-proxy)).
 - **Batas request.** Body request dan response maksimal 4,5 MB ([limits](https://vercel.com/docs/functions/limitations)).
-- **Layanan lain.** Redis, Chroma, SMTP, dan Gemini belum dipakai fitur mana pun. Saat mulai dipakai, semuanya harus berupa layanan eksternal.
+- **Gemini wajib.** Setiap note di-embed saat dibuat dan diubah (lihat [Pencarian semantik note](#pencarian-semantik-note)), jadi create/update note menunggu satu panggilan Gemini, dan aplikasi menolak start jika key atau model embedding ditolak.
+- **Database yang sudah menjalankan migrasi versi 3.** Migrasi `000003_create_notes_tables` diubah langsung (belum production) untuk menambah pgvector dan kolom embedding. golang-migrate hanya mencatat nomor versi, jadi database yang sudah di versi 3 tidak ikut berubah dan aplikasi akan gagal. Turunkan satu versi lalu naikkan lagi. **Semua note dan tag di database itu terhapus.**
+
+  ```bash
+  make migrate-down DB_URL="postgres://USER:PASSWORD@HOST:5432/DBNAME?sslmode=require"
+  make migrate-up DB_URL="postgres://USER:PASSWORD@HOST:5432/DBNAME?sslmode=require"
+  ```
+
+  Lokal cukup `make migrate-down` lalu `make migrate-up`, atau `docker compose down -v` lalu `make docker-up`.
+- **Ganti model embedding.** Setelah deploy dengan `GEMINI_EMBEDDING_MODEL` baru, jalankan `make reindex` dari komputer lokal dengan `.env` yang mengarah ke database produksi (koneksi langsung). `cmd/reindex` tidak ikut ter-deploy di Vercel. Sampai reindex selesai, note lama tidak muncul di hasil pencarian.
+- **Layanan lain.** Redis, Chroma, dan SMTP belum dipakai fitur mana pun. Saat mulai dipakai, semuanya harus berupa layanan eksternal.
 
 ## Perintah
 
@@ -70,6 +81,7 @@ Yang perlu diperhatikan:
 | `make generate` | sqlc + swag + wire |
 | `make migrate-up` / `migrate-down` | jalankan / rollback 1 migrasi |
 | `make migrate-create name=xxx` | buat file migrasi baru |
+| `make reindex` | embed ulang note yang dibuat dengan model embedding lama (setelah `GEMINI_EMBEDDING_MODEL` diganti) |
 | `make test` | jalankan Postgres, Mailpit, Redis, dan Chroma test (Docker), seluruh test, lalu matikan semuanya |
 | `make test-db-up` / `test-db-down` | nyalakan / matikan Postgres, Mailpit, Redis, dan Chroma test saja |
 | `make test-run` | jalankan test terhadap service test yang sudah hidup (iterasi cepat) |
@@ -89,6 +101,22 @@ Setelah mengubah `db/queries/*.sql` atau skema migrasi jalankan `make sqlc`; set
 | GET | `/api/v1/users/me` | Bearer session token |
 
 Autentikasi bersifat stateful: `login` membuat baris di tabel `sessions` dan mengembalikan token opaque acak (hanya hash SHA-256-nya yang disimpan). Setiap request memeriksa sesi di DB, sehingga logout / revoke langsung berlaku. Masa berlaku diatur lewat `SESSION_TTL` (default `24h`).
+
+Endpoint note dan tag selengkapnya ada di Swagger UI.
+
+## Pencarian semantik note
+
+`GET /api/v1/notes/search?q=...&limit=...` (Bearer session token) mengembalikan note milik user yang maknanya paling dekat dengan `q`, terurut dari yang paling mirip, beserta tag dan `score` (cosine similarity, maksimal 1; makin besar makin mirip). `GET /api/v1/notes?search=` tetap pencarian kata (`ILIKE`).
+
+```json
+{"data": {"items": [{"id": "…", "user_id": "…", "title": "Rendang", "content": "…", "tags": [], "created_at": "…", "updated_at": "…", "score": 0.73}]}}
+```
+
+- `q` wajib, maksimal 1000 karakter, dan tidak boleh hanya spasi. `limit` 1–50, default 10.
+- Saat note dibuat atau diubah, judul dan kontennya di-embed dengan Gemini (`GEMINI_EMBEDDING_MODEL`, default `gemini-embedding-2`, 768 dimensi). Vektornya disimpan di kolom `notes.embedding` (pgvector) pada baris yang sama, jadi ikut terhapus bersama note. Tag tidak ikut di-embed. Teks yang sangat panjang tetap diterima, tetapi model hanya membaca sekitar 8.192 token pertama.
+- Jika Gemini gagal, create, update, dan search dijawab `503` dan tidak ada yang tersimpan. Detail error hanya masuk log.
+- Pencarian dihitung di Postgres dengan jarak cosine secara exact atas note milik user itu saja, tanpa index vektor.
+- Setiap vektor disimpan bersama nama modelnya. Setelah `GEMINI_EMBEDDING_MODEL` diganti, note lama tidak muncul di hasil sampai `make reindex` dijalankan.
 
 ## IP klien dan proxy
 
@@ -146,7 +174,7 @@ Di produksi, Redis dengan `maxmemory` harus memakai policy `noeviction`: OTP dan
 
 ## ChromaDB
 
-Embedding untuk pencarian semantik (misalnya mencari notes berdasarkan makna) disimpan di ChromaDB lewat interface `domain.VectorStore`. Implementasinya ada di `internal/infrastructure/vectorstore` dan berbicara langsung ke REST API v2 Chroma dengan `net/http`, tanpa client library. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Saat ini belum ada fitur yang memakainya, jadi aplikasi belum terhubung ke Chroma. Begitu ada yang memakainya, aplikasi gagal start jika Chroma tidak bisa dihubungi atau tenant/database-nya tidak ada.
+Interface `domain.VectorStore` menyimpan embedding di ChromaDB. Pencarian semantik note **tidak** memakainya; note memakai pgvector (lihat [Pencarian semantik note](#pencarian-semantik-note)). Chroma Cloud ditutup pada Desember 2026, jadi Chroma hanya bisa dipakai self-hosted. Implementasinya ada di `internal/infrastructure/vectorstore` dan berbicara langsung ke REST API v2 Chroma dengan `net/http`, tanpa client library. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Saat ini belum ada fitur yang memakainya, jadi aplikasi belum terhubung ke Chroma. Begitu ada yang memakainya, aplikasi gagal start jika Chroma tidak bisa dihubungi atau tenant/database-nya tidak ada.
 
 | Method | Fungsi |
 |---|---|
@@ -157,7 +185,7 @@ Embedding untuk pencarian semantik (misalnya mencari notes berdasarkan makna) di
 
 Beberapa hal yang perlu diperhatikan:
 
-- **Embedding datang dari pemanggil.** Chroma self-hosted tidak membuat embedding sendiri, jadi vektornya harus dihasilkan dulu oleh provider embedding (belum ada di proyek ini).
+- **Embedding datang dari pemanggil.** Chroma self-hosted tidak membuat embedding sendiri, jadi vektornya harus dihasilkan dulu, misalnya lewat `domain.Embedder`.
 - **Distance memakai cosine**: `0` berarti arah sama, `1` ortogonal, `2` berlawanan.
 - **Dimensi dan space terkunci per collection.** Collection dibuat oleh `Upsert` pertama, dan dimensi embedding-nya ikut terkunci saat itu. Ganti model embedding berarti pakai collection baru. `Query` dan `Delete` ke collection yang belum ada tidak membuatnya dan hanya mengembalikan hasil kosong.
 - **Metadata di-merge saat upsert.** Key baru menimpa key lama, tapi key lama yang tidak dikirim tetap tersimpan. Embedding dan document selalu diganti.
@@ -180,7 +208,7 @@ Chroma lokal dari `make docker-up` berjalan tanpa auth, jadi port-nya hanya dibu
 
 ## Gemini (LLM)
 
-Pemanggilan LLM lewat interface `domain.LanguageModel`, diimplementasikan di `internal/infrastructure/llm` dengan Interactions API dari SDK resmi `google.golang.org/genai`. Input bisa teks dan/atau audio, output berupa teks. Mendukung function calling dan structured output (JSON Schema). Model default `gemini-3.5-flash-lite` dan thinking `low`; keduanya bisa diganti per request lewat `LLMRequest.Model` dan `LLMRequest.Thinking`. Implementasinya sudah terdaftar di Wire, tetapi belum ada fitur yang memakainya. Begitu ada yang memakainya, aplikasi gagal start jika API key ditolak atau modelnya tidak ada.
+Pemanggilan LLM lewat interface `domain.LanguageModel`, diimplementasikan di `internal/infrastructure/llm` dengan Interactions API dari SDK resmi `google.golang.org/genai`. Input bisa teks dan/atau audio, output berupa teks. Mendukung function calling dan structured output (JSON Schema). Model default `gemini-3.5-flash-lite` dan thinking `low`; keduanya bisa diganti per request lewat `LLMRequest.Model` dan `LLMRequest.Thinking`. Implementasinya sudah terdaftar di Wire, tetapi belum ada fitur yang memakainya. Begitu ada yang memakainya, aplikasi gagal start jika modelnya tidak ada. `GEMINI_API_KEY` sendiri sudah wajib karena dipakai untuk embedding note.
 
 Cara pakai dari usecase:
 
