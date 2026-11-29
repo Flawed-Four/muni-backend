@@ -22,7 +22,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in \"proposals\": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.",
+                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in \"proposals\": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Send the returned conversation_id with the next command to continue the conversation; one command per conversation runs at a time. Each command takes several Gemini calls, so it can take a few seconds.",
                 "consumes": [
                     "application/json"
                 ],
@@ -59,6 +59,18 @@ const docTemplate = `{
                     },
                     "401": {
                         "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown, expired or another user's conversation",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Another command of the conversation is still running",
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }
@@ -947,6 +959,12 @@ const docTemplate = `{
                 "text"
             ],
             "properties": {
+                "conversation_id": {
+                    "description": "ConversationID continues an earlier conversation, so that \"the second one\" means something. Omit to start a new one.",
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "3q2-7wAAAAAAAAAAAAAAAA"
+                },
                 "text": {
                     "type": "string",
                     "maxLength": 2000,
@@ -1016,6 +1034,11 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/dto.AssistantActionResponse"
                     }
+                },
+                "conversation_id": {
+                    "description": "ConversationID goes with the next command to continue this conversation. It expires after\nASSISTANT_CONVERSATION_TTL, and is empty when the conversation could not be saved.",
+                    "type": "string",
+                    "example": "3q2-7wAAAAAAAAAAAAAAAA"
                 },
                 "notes": {
                     "description": "Notes are the notes the reply is about, for the app to display.",

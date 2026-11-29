@@ -6,7 +6,10 @@ import "time"
 // their own words.
 type AssistantCommand struct {
 	UserID string
-	Text   string
+	// ConversationID continues an earlier conversation of the same user;
+	// empty starts a new one.
+	ConversationID string
+	Text           string
 	// Location is the user's time zone, so that "yesterday" means their
 	// yesterday. nil means UTC.
 	Location *time.Location
@@ -14,6 +17,9 @@ type AssistantCommand struct {
 
 // AssistantResult is the outcome of one command.
 type AssistantResult struct {
+	// ConversationID continues this conversation in the next command. It is
+	// empty when the conversation could not be saved.
+	ConversationID string
 	// Reply is the assistant's message to the user, in the user's language.
 	Reply string
 	// Shown are the notes the reply is about, with their tags: the matches of a

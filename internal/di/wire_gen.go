@@ -76,9 +76,18 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	assistantOptions := ProvideAssistantOptions(cfg)
-	assistantUsecase, err := usecase.NewAssistantUsecase(gemini, noteUsecase, noteTagUsecase, assistantOptions)
+	client, cleanup4, err := kvstore.NewRedisClient(cfg)
 	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	redisStore := kvstore.NewRedisStore(client)
+	assistantOptions := ProvideAssistantOptions(cfg)
+	assistantUsecase, err := usecase.NewAssistantUsecase(gemini, redisStore, noteUsecase, noteTagUsecase, assistantOptions)
+	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -87,6 +96,7 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	assistantHandler := handler.NewAssistantHandler(assistantUsecase)
 	engine, err := http.NewRouter(cfg, authUsecase, healthHandler, authHandler, userHandler, noteHandler, noteTagHandler, assistantHandler)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -97,6 +107,7 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 		Server: server,
 	}
 	return app, func() {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()

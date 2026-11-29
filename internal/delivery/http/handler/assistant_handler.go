@@ -28,7 +28,7 @@ func NewAssistantHandler(assistant *usecase.AssistantUsecase) *AssistantHandler 
 // Command godoc
 //
 //	@Summary		Carry out a command about notes
-//	@Description	The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in "actions" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in "proposals": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.
+//	@Description	The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in "actions" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in "proposals": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Send the returned conversation_id with the next command to continue the conversation; one command per conversation runs at a time. Each command takes several Gemini calls, so it can take a few seconds.
 //	@Tags			assistant
 //	@Accept			json
 //	@Produce		json
@@ -37,6 +37,8 @@ func NewAssistantHandler(assistant *usecase.AssistantUsecase) *AssistantHandler 
 //	@Success		200		{object}	dto.AssistantEnvelope
 //	@Failure		400		{object}	response.Error
 //	@Failure		401		{object}	response.Error
+//	@Failure		404		{object}	response.Error	"Unknown, expired or another user's conversation"
+//	@Failure		409		{object}	response.Error	"Another command of the conversation is still running"
 //	@Failure		503		{object}	response.Error	"Gemini unavailable. Changes the command made before the failure stay saved."
 //	@Router			/assistant/commands [post]
 func (h *AssistantHandler) Command(c *gin.Context) {
@@ -57,9 +59,10 @@ func (h *AssistantHandler) Command(c *gin.Context) {
 	}
 
 	result, err := h.assistant.Run(c.Request.Context(), domain.AssistantCommand{
-		UserID:   middleware.UserID(c),
-		Text:     text,
-		Location: loc,
+		UserID:         middleware.UserID(c),
+		ConversationID: strings.TrimSpace(req.ConversationID),
+		Text:           text,
+		Location:       loc,
 	})
 	if err != nil {
 		response.Fail(c, err)

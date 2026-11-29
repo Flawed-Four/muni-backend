@@ -12,14 +12,23 @@ import (
 	"github.com/Flawed-Four/muni-backend/internal/domain"
 )
 
-// maxShownNotes caps the notes a reply can show.
-const maxShownNotes = 20
+const (
+	// maxShownNotes caps the notes a reply can show.
+	maxShownNotes = 20
+	// maxConversationTTL is how long Gemini keeps an interaction on the free
+	// tier; a conversation must not outlive the interaction it continues.
+	maxConversationTTL = 24 * time.Hour
+	// lockSlack keeps a conversation locked a little past the command's
+	// timeout, in case releasing the lock fails.
+	lockSlack = 5 * time.Second
+)
 
 // AssistantOptions bounds every command; config.AssistantConfig documents them.
 type AssistantOptions struct {
-	MaxSteps  int
-	MaxWrites int
-	Timeout   time.Duration
+	MaxSteps        int
+	MaxWrites       int
+	Timeout         time.Duration
+	ConversationTTL time.Duration
 }
 
 // AssistantUsecase carries out commands about notes given in natural language.
@@ -28,12 +37,13 @@ type AssistantOptions struct {
 // checks.
 type AssistantUsecase struct {
 	llm   domain.LanguageModel
+	kv    domain.KeyValueStore
 	notes *NoteUsecase
 	tags  *NoteTagUsecase
 	opts  AssistantOptions
 }
 
-func NewAssistantUsecase(llm domain.LanguageModel, notes *NoteUsecase, tags *NoteTagUsecase, opts AssistantOptions) (*AssistantUsecase, error) {
+func NewAssistantUsecase(llm domain.LanguageModel, kv domain.KeyValueStore, notes *NoteUsecase, tags *NoteTagUsecase, opts AssistantOptions) (*AssistantUsecase, error) {
 	switch {
 	// One step to call tools and one to answer with their results.
 	case opts.MaxSteps < 2:
@@ -42,8 +52,10 @@ func NewAssistantUsecase(llm domain.LanguageModel, notes *NoteUsecase, tags *Not
 		return nil, fmt.Errorf("assistant max writes must be at least 1, got %d", opts.MaxWrites)
 	case opts.Timeout <= 0:
 		return nil, fmt.Errorf("assistant timeout must be positive, got %s", opts.Timeout)
+	case opts.ConversationTTL <= 0 || opts.ConversationTTL > maxConversationTTL:
+		return nil, fmt.Errorf("assistant conversation ttl must be in (0, %s], got %s", maxConversationTTL, opts.ConversationTTL)
 	}
-	return &AssistantUsecase{llm: llm, notes: notes, tags: tags, opts: opts}, nil
+	return &AssistantUsecase{llm: llm, kv: kv, notes: notes, tags: tags, opts: opts}, nil
 }
 
 // Run carries out one command. Each model step is one Generate call, and the
@@ -52,9 +64,29 @@ func NewAssistantUsecase(llm domain.LanguageModel, notes *NoteUsecase, tags *Not
 // recover from (an unknown note, a bad argument, the write limit) goes back to
 // the model; any other error ends the command, and the changes it made before
 // stay saved.
+//
+// A command with a ConversationID continues that conversation, so the model
+// sees the earlier commands and answers; only one command of a conversation
+// runs at a time.
 func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand) (*domain.AssistantResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, u.opts.Timeout)
 	defer cancel()
+
+	conversationID, previousID := cmd.ConversationID, ""
+	if conversationID == "" {
+		id, err := newConversationID()
+		if err != nil {
+			return nil, err
+		}
+		conversationID = id
+	} else {
+		prev, release, err := u.openConversation(ctx, cmd.UserID, conversationID)
+		defer release()
+		if err != nil {
+			return nil, err
+		}
+		previousID = prev
+	}
 
 	loc := cmd.Location
 	if loc == nil {
@@ -70,7 +102,7 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 	}
 
 	system := assistantSystemPrompt(time.Now().In(loc))
-	req := domain.LLMRequest{Input: []domain.LLMPart{{Text: cmd.Text}}}
+	req := domain.LLMRequest{PreviousID: previousID, Input: []domain.LLMPart{{Text: cmd.Text}}}
 	for step := 1; ; step++ {
 		// System, Tools and ResponseSchema are not inherited from the previous step.
 		req.System = system
@@ -86,7 +118,16 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 			return nil, err
 		}
 		if len(resp.FunctionCalls) == 0 || last {
-			return run.finish(ctx, resp.Text)
+			result, err := run.finish(ctx, resp.Text)
+			if err != nil {
+				return nil, err
+			}
+			// An interaction that still waits for function results cannot take
+			// the next command.
+			if len(resp.FunctionCalls) == 0 && u.saveConversation(ctx, cmd.UserID, conversationID, resp.ID) {
+				result.ConversationID = conversationID
+			}
+			return result, nil
 		}
 
 		results, err := run.call(ctx, resp.FunctionCalls)

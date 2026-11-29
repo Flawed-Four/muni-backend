@@ -39,9 +39,9 @@ func Fail(c *gin.Context, err error) {
 	case errors.Is(err, domain.ErrUnsupportedAudio):
 		// The wrapped detail names the adapter; the client only needs the sentinel.
 		Abort(c, http.StatusUnsupportedMediaType, domain.ErrUnsupportedAudio.Error())
-	case errors.Is(err, domain.ErrNotFound):
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrConversationNotFound):
 		Abort(c, http.StatusNotFound, err.Error())
-	case errors.Is(err, domain.ErrEmailTaken), errors.Is(err, domain.ErrDuplicateTag):
+	case errors.Is(err, domain.ErrEmailTaken), errors.Is(err, domain.ErrDuplicateTag), errors.Is(err, domain.ErrConversationBusy):
 		Abort(c, http.StatusConflict, err.Error())
 	case errors.Is(err, domain.ErrInvalidCredentials), errors.Is(err, domain.ErrInvalidToken):
 		Abort(c, http.StatusUnauthorized, err.Error())

@@ -16,4 +16,8 @@ var (
 	ErrLanguageModelUnavailable = errors.New("language model service unavailable")
 	// ErrUnsupportedAudio means the audio's MIME type is missing, malformed or not accepted by the language model.
 	ErrUnsupportedAudio = errors.New("unsupported audio format")
+	// ErrConversationNotFound means an assistant conversation is unknown, expired or another user's.
+	ErrConversationNotFound = errors.New("conversation not found or expired")
+	// ErrConversationBusy means another command of the same conversation is still running.
+	ErrConversationBusy = errors.New("conversation is busy with another command")
 )

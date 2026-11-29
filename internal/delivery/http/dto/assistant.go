@@ -4,11 +4,16 @@ import "github.com/Flawed-Four/muni-backend/internal/domain"
 
 type AssistantCommandRequest struct {
 	Text string `json:"text" binding:"required,max=2000" example:"Tampilkan catatan saya soal anggaran"`
+	// ConversationID continues an earlier conversation, so that "the second one" means something. Omit to start a new one.
+	ConversationID string `json:"conversation_id" binding:"omitempty,max=64" example:"3q2-7wAAAAAAAAAAAAAAAA"`
 	// Timezone is an IANA time zone, so that "yesterday" means the user's yesterday. Empty means UTC.
 	Timezone string `json:"timezone" binding:"omitempty,max=64" example:"Asia/Jakarta"`
 }
 
 type AssistantResponse struct {
+	// ConversationID goes with the next command to continue this conversation. It expires after
+	// ASSISTANT_CONVERSATION_TTL, and is empty when the conversation could not be saved.
+	ConversationID string `json:"conversation_id" example:"3q2-7wAAAAAAAAAAAAAAAA"`
 	// Reply is the assistant's message, in the language of the command.
 	Reply string `json:"reply" example:"Ada satu catatan soal anggaran."`
 	// Notes are the notes the reply is about, for the app to display.
@@ -67,7 +72,7 @@ func NewAssistantResponse(r *domain.AssistantResult) AssistantResponse {
 			proposals[i].Tag = &tag
 		}
 	}
-	return AssistantResponse{Reply: r.Reply, Notes: notes, Actions: actions, Proposals: proposals}
+	return AssistantResponse{ConversationID: r.ConversationID, Reply: r.Reply, Notes: notes, Actions: actions, Proposals: proposals}
 }
 
 type AssistantEnvelope struct {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Flawed-Four/muni-backend/internal/config"
 	"github.com/Flawed-Four/muni-backend/internal/delivery/http/dto"
@@ -371,6 +372,93 @@ func TestAssistantWriteLimit(t *testing.T) {
 	if n := countNotes(t); n != 1 || len(got.Actions) != 1 {
 		t.Fatalf("%d notes and actions %+v with a limit of 1 write, want 1 (reply %q)", n, got.Actions, got.Reply)
 	}
+}
+
+// A follow-up only makes sense with the earlier command: "both of them" are
+// the notes the first reply showed.
+func TestAssistantContinuesConversation(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	team := createNote(t, token, "Rapat tim Senin", "Membahas target penjualan bulan depan.")
+	budget := createNote(t, token, "Rapat anggaran Kamis", "Membahas anggaran pemasaran Q3.")
+	createNote(t, token, "Resep rendang", "Daging sapi dimasak dengan santan.")
+
+	first := runCommand(t, token, "Tampilkan catatan rapat saya")
+	shown := noteIDs(first.Notes)
+	if first.ConversationID == "" || !slices.Contains(shown, team.ID) || !slices.Contains(shown, budget.ID) {
+		t.Fatalf("first command = %+v, want a conversation showing both meeting notes", first)
+	}
+	ttl, err := testRedis.TTL(context.Background(), "assistant:conv:"+first.ConversationID).Result()
+	if err != nil || ttl <= 0 || ttl > testCfg.Assistant.ConversationTTL {
+		t.Fatalf("conversation ttl = %s (%v), want at most %s", ttl, err, testCfg.Assistant.ConversationTTL)
+	}
+
+	rec := command(t, testHandler, token, dto.AssistantCommandRequest{
+		Text: "Hapus keduanya", ConversationID: first.ConversationID, Timezone: "Asia/Jakarta",
+	})
+	wantStatus(t, rec, http.StatusOK)
+	second := data[dto.AssistantResponse](t, rec)
+	ids := proposalIDs(second.Proposals, "delete_note")
+	slices.Sort(ids)
+	want := []string{team.ID, budget.ID}
+	slices.Sort(want)
+	if !slices.Equal(ids, want) || len(second.Proposals) != 2 {
+		t.Fatalf("follow-up proposals = %+v, want deleting both meeting notes (reply %q)", second.Proposals, second.Reply)
+	}
+	if second.ConversationID != first.ConversationID {
+		t.Fatalf("conversation id changed from %q to %q", first.ConversationID, second.ConversationID)
+	}
+	if n, _ := testRedis.Exists(context.Background(), "assistant:lock:"+first.ConversationID).Result(); n != 0 {
+		t.Fatal("the conversation is still locked after the command")
+	}
+
+	// Another user's conversation looks like an unknown one.
+	register(t, "Bob", "bob@example.com", "s3cretpass")
+	bob := login(t, "bob@example.com", "s3cretpass")
+	rec = command(t, testHandler, bob, dto.AssistantCommandRequest{Text: "Tampilkan catatan", ConversationID: first.ConversationID})
+	wantStatus(t, rec, http.StatusNotFound)
+	if msg := errorMessage(t, rec); msg != domain.ErrConversationNotFound.Error() {
+		t.Fatalf("error = %q", msg)
+	}
+}
+
+// These fail before the language model is called.
+func TestAssistantConversationErrors(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	ctx := context.Background()
+
+	t.Run("unknown", func(t *testing.T) {
+		rec := command(t, testHandler, token, dto.AssistantCommandRequest{Text: "Tampilkan catatan", ConversationID: "does-not-exist"})
+		wantStatus(t, rec, http.StatusNotFound)
+		if msg := errorMessage(t, rec); msg != domain.ErrConversationNotFound.Error() {
+			t.Fatalf("error = %q", msg)
+		}
+		if n, _ := testRedis.Exists(ctx, "assistant:lock:does-not-exist").Result(); n != 0 {
+			t.Fatal("a failed command left its lock")
+		}
+	})
+	t.Run("busy", func(t *testing.T) {
+		if err := testRedis.Set(ctx, "assistant:lock:busy", "other", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		rec := command(t, testHandler, token, dto.AssistantCommandRequest{Text: "Tampilkan catatan", ConversationID: "busy"})
+		wantStatus(t, rec, http.StatusConflict)
+		if msg := errorMessage(t, rec); msg != domain.ErrConversationBusy.Error() {
+			t.Fatalf("error = %q", msg)
+		}
+		if v, _ := testRedis.Get(ctx, "assistant:lock:busy").Result(); v != "other" {
+			t.Fatal("a command released a lock it did not hold")
+		}
+	})
+	t.Run("too long", func(t *testing.T) {
+		rec := command(t, testHandler, token, dto.AssistantCommandRequest{Text: "Tampilkan catatan", ConversationID: strings.Repeat("a", 65)})
+		wantStatus(t, rec, http.StatusBadRequest)
+	})
 }
 
 func TestAssistantRejectsInvalidCommands(t *testing.T) {

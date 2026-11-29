@@ -15,9 +15,10 @@ type App struct {
 // ProvideAssistantOptions exposes the assistant's limits to the usecase layer.
 func ProvideAssistantOptions(cfg *config.Config) usecase.AssistantOptions {
 	return usecase.AssistantOptions{
-		MaxSteps:  cfg.Assistant.MaxSteps,
-		MaxWrites: cfg.Assistant.MaxWrites,
-		Timeout:   cfg.Assistant.Timeout,
+		MaxSteps:        cfg.Assistant.MaxSteps,
+		MaxWrites:       cfg.Assistant.MaxWrites,
+		Timeout:         cfg.Assistant.Timeout,
+		ConversationTTL: cfg.Assistant.ConversationTTL,
 	}
 }
 

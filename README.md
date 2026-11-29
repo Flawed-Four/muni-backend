@@ -72,7 +72,8 @@ Yang perlu diperhatikan:
 
   Lokal cukup `make migrate-down` lalu `make migrate-up`, atau `docker compose down -v` lalu `make docker-up`.
 - **Ganti model embedding.** Setelah deploy dengan `GEMINI_EMBEDDING_MODEL` baru, jalankan `make reindex` dari komputer lokal dengan `.env` yang mengarah ke database produksi (koneksi langsung). `cmd/reindex` tidak ikut ter-deploy di Vercel. Sampai reindex selesai, note lama tidak muncul di hasil pencarian.
-- **Layanan lain.** Redis dan SMTP belum dipakai fitur mana pun. Saat mulai dipakai, semuanya harus berupa layanan eksternal.
+- **Redis wajib.** Percakapan asisten disimpan di Redis, jadi aplikasi menolak start jika Redis tidak bisa dihubungi. Pakai Redis eksternal (misalnya Upstash dengan `REDIS_TLS=true`) dengan policy `noeviction` (lihat [Redis](#redis)).
+- **Layanan lain.** SMTP belum dipakai fitur mana pun. Saat mulai dipakai, harus berupa layanan eksternal.
 
 ## Perintah
 
@@ -151,13 +152,14 @@ Mode `starttls` gagal jika server tidak mendukung TLS; tidak ada fallback ke pla
 
 ## Redis
 
-Data berumur pendek yang dipakai bersama antar-instance (cache, OTP, rate limit) disimpan di Redis lewat interface `domain.KeyValueStore`, implementasinya ada di `internal/infrastructure/kvstore`. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Saat ini belum ada fitur yang memakainya, jadi aplikasi belum terhubung ke Redis. Begitu ada yang memakainya, aplikasi gagal start jika Redis tidak bisa dihubungi.
+Data berumur pendek yang dipakai bersama antar-instance (cache, OTP, rate limit) disimpan di Redis lewat interface `domain.KeyValueStore`, implementasinya ada di `internal/infrastructure/kvstore`. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Asisten perintah teks memakainya untuk percakapan (`assistant:conv:<id>` dan lock `assistant:lock:<id>`), jadi aplikasi gagal start jika Redis tidak bisa dihubungi.
 
 | Kebutuhan | Method |
 |---|---|
 | Cache | `Get`, `Set`, `Delete` |
 | OTP | `Set` dan `GetDel` (kode sekali pakai), `Incr` (batas percobaan), `SetNX` (cooldown kirim ulang) |
 | Rate limit | `Incr` (fixed window) |
+| Percakapan asisten | `Get` dan `Set` (state), `SetNX` dan `Delete` (lock) |
 
 Setiap key wajib punya TTL; TTL nol atau negatif ditolak. Nama key ditentukan pemanggil dan diberi namespace per fitur, misalnya `otp:login:<user id>`. Untuk kebutuhan di luar interface itu (pub/sub, stream), `*redis.Client` juga tersedia di Wire.
 
