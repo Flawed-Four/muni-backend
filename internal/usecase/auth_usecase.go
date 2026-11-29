@@ -76,14 +76,18 @@ func (u *AuthUsecase) Login(ctx context.Context, email, password string, client 
 	if err := u.hasher.Compare(user.PasswordHash, password); err != nil {
 		return nil, domain.ErrInvalidCredentials
 	}
+	return u.startSession(ctx, user.ID, client)
+}
 
+// startSession creates a server-side session for userID and returns its token.
+func (u *AuthUsecase) startSession(ctx context.Context, userID string, client ClientInfo) (*Session, error) {
 	token, hash, err := u.tokens.New()
 	if err != nil {
 		return nil, fmt.Errorf("generate token: %w", err)
 	}
 
 	created, err := u.sessions.Create(ctx, &domain.Session{
-		UserID:    user.ID,
+		UserID:    userID,
 		TokenHash: hash,
 		UserAgent: client.UserAgent,
 		IPAddress: client.IP,
