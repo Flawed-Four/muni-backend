@@ -113,6 +113,14 @@ func loadTestConfig() *config.Config {
 			SSLMode:  "disable",
 		},
 		Session: config.SessionConfig{TTL: time.Hour},
+		// Many tests register the same address, so the send cap is out of the way here.
+		Registration: config.RegistrationConfig{
+			OTPTTL:         10 * time.Minute,
+			MaxAttempts:    5,
+			ResendCooldown: time.Minute,
+			MaxSends:       1000,
+			SendWindow:     time.Hour,
+		},
 		SMTP: config.SMTPConfig{
 			Host:        getenv("TEST_SMTP_HOST", "localhost"),
 			Port:        getenvInt("TEST_SMTP_PORT", 51025),
