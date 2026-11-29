@@ -83,8 +83,9 @@ type LLMResponse struct {
 // function calls. The provider keeps the conversation, so an old ID can
 // expire. System, Tools and ResponseSchema must be sent on every call.
 //
-// A provider failure wraps ErrLanguageModelUnavailable; an invalid request
-// does not.
+// A provider failure wraps ErrLanguageModelUnavailable and an audio MIME type
+// the model does not accept wraps ErrUnsupportedAudio; any other invalid
+// request wraps neither.
 type LanguageModel interface {
 	Generate(ctx context.Context, req LLMRequest) (*LLMResponse, error)
 }

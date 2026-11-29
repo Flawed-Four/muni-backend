@@ -261,18 +261,20 @@ func toContents(parts []domain.LLMPart) ([]interactions.Content, error) {
 	return contents, nil
 }
 
-// audioMIMEType turns e.g. "audio/webm;codecs=opus" into "audio/webm".
+// audioMIMEType turns e.g. "audio/webm;codecs=opus" into "audio/webm". Its
+// errors wrap domain.ErrUnsupportedAudio, because the type comes from the
+// client that recorded the audio.
 func audioMIMEType(s string) (interactions.AudioContentMimeType, error) {
 	mediaType, _, err := mime.ParseMediaType(s)
 	if err != nil {
-		return "", fmt.Errorf("invalid audio mime type %q: %w", s, err)
+		return "", fmt.Errorf("%w: invalid audio mime type %q: %w", domain.ErrUnsupportedAudio, s, err)
 	}
 	if alias, ok := audioMIMEAliases[mediaType]; ok {
 		mediaType = alias
 	}
 	t := interactions.AudioContentMimeType(mediaType)
 	if !t.IsExact() {
-		return "", fmt.Errorf("unsupported audio mime type %q", s)
+		return "", fmt.Errorf("%w: unsupported audio mime type %q", domain.ErrUnsupportedAudio, s)
 	}
 	return t, nil
 }

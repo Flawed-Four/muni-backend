@@ -104,7 +104,7 @@ Mailpit in the suite runs plaintext without auth, so the TLS and AUTH paths of `
 
 - Function results go to Gemini as JSON text because the SDK's object form (`FunctionResultStepResult`) has no fields and would drop the result.
 
-- Audio is sent inline only (base64). The raw total per request is capped at 14 MB so the request stays under Gemini's 20 MB limit. MIME parameters are stripped and common aliases (`audio/mp4`, `audio/x-wav`, ...) are mapped before checking the SDK's list.
+- Audio is sent inline only (base64). The raw total per request is capped at 14 MB so the request stays under Gemini's 20 MB limit. MIME parameters are stripped and common aliases (`audio/mp4`, `audio/x-wav`, ...) are mapped before checking the SDK's list. A missing, malformed or unlisted type wraps `ErrUnsupportedAudio` (415).
 
 - The Interactions client retries 408/409/429/5xx and connection errors up to `GEMINI_MAX_RETRIES`. A retried create can be billed and stored twice. `GEMINI_TIMEOUT` is the `http.Client` timeout, so it bounds each attempt, not the whole retry loop. A provider failure (an API error after the retries, an empty or failed interaction) wraps `ErrLanguageModelUnavailable` (503); our own request validation does not.
 

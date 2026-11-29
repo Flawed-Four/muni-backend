@@ -36,6 +36,9 @@ func Fail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, domain.ErrPasswordTooLong):
 		Abort(c, http.StatusBadRequest, err.Error())
+	case errors.Is(err, domain.ErrUnsupportedAudio):
+		// The wrapped detail names the adapter; the client only needs the sentinel.
+		Abort(c, http.StatusUnsupportedMediaType, domain.ErrUnsupportedAudio.Error())
 	case errors.Is(err, domain.ErrNotFound):
 		Abort(c, http.StatusNotFound, err.Error())
 	case errors.Is(err, domain.ErrEmailTaken), errors.Is(err, domain.ErrDuplicateTag):

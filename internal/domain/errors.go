@@ -14,4 +14,6 @@ var (
 	ErrEmbeddingUnavailable = errors.New("embedding service unavailable")
 	// ErrLanguageModelUnavailable means the language model provider failed or could not be reached.
 	ErrLanguageModelUnavailable = errors.New("language model service unavailable")
+	// ErrUnsupportedAudio means the audio's MIME type is missing, malformed or not accepted by the language model.
+	ErrUnsupportedAudio = errors.New("unsupported audio format")
 )

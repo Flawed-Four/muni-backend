@@ -439,4 +439,16 @@ func TestGemini_RejectsInvalidRequest(t *testing.T) {
 			}
 		})
 	}
+
+	// The MIME type comes from the client that recorded the audio, so these
+	// errors carry a sentinel the handler answers with 415.
+	for _, mimeType := range []string{"video/mp4", "", "audio/x-unknown"} {
+		_, err := g.Generate(context.Background(), domain.LLMRequest{Input: audio([]byte{1}, mimeType)})
+		if !errors.Is(err, domain.ErrUnsupportedAudio) {
+			t.Fatalf("Generate error for mime type %q = %v, want ErrUnsupportedAudio", mimeType, err)
+		}
+	}
+	if _, err := g.Generate(context.Background(), domain.LLMRequest{Input: audio(nil, "audio/wav")}); errors.Is(err, domain.ErrUnsupportedAudio) {
+		t.Fatalf("Generate error for empty audio = %v, want it not to be ErrUnsupportedAudio", err)
+	}
 }
