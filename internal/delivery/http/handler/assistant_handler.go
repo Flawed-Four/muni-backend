@@ -28,7 +28,7 @@ func NewAssistantHandler(assistant *usecase.AssistantUsecase) *AssistantHandler 
 // Command godoc
 //
 //	@Summary		Carry out a command about notes
-//	@Description	The assistant reads the command in natural language, finds the caller's notes it is about and answers in the command's language. Each command takes several Gemini calls, so it can take a few seconds.
+//	@Description	The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in "actions" are already saved; at most ASSISTANT_MAX_WRITES per command. Each command takes several Gemini calls, so it can take a few seconds.
 //	@Tags			assistant
 //	@Accept			json
 //	@Produce		json
@@ -37,7 +37,7 @@ func NewAssistantHandler(assistant *usecase.AssistantUsecase) *AssistantHandler 
 //	@Success		200		{object}	dto.AssistantEnvelope
 //	@Failure		400		{object}	response.Error
 //	@Failure		401		{object}	response.Error
-//	@Failure		503		{object}	response.Error	"Gemini unavailable"
+//	@Failure		503		{object}	response.Error	"Gemini unavailable. Changes the command made before the failure stay saved."
 //	@Router			/assistant/commands [post]
 func (h *AssistantHandler) Command(c *gin.Context) {
 	var req dto.AssistantCommandRequest

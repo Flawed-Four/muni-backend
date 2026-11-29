@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Flawed-Four/muni-backend/internal/domain"
 )
@@ -15,6 +16,8 @@ const (
 	toolSearchNotes = "search_notes"
 	toolListNotes   = "list_notes"
 	toolGetNote     = "get_note"
+	toolCreateNote  = "create_note"
+	toolAddTag      = "add_tag"
 )
 
 const (
@@ -27,6 +30,10 @@ const (
 	maxSearchResults     = 10
 	defaultListResults   = 10
 	maxListResults       = 20
+
+	// maxTitleRunes is the size of notes.title and note_tags.title, the same
+	// limit as the REST API's.
+	maxTitleRunes = 255
 )
 
 var assistantTools = []domain.LLMTool{
@@ -55,6 +62,23 @@ var assistantTools = []domain.LLMTool{
 		Parameters: objectSchema(map[string]any{
 			"note_id": stringSchema("The note's id, as returned by another tool."),
 		}, "note_id"),
+	},
+	{
+		Name: toolCreateNote,
+		Description: "Creates a note for the user and returns it. Call it once per note. " +
+			"The note is saved at once.",
+		Parameters: objectSchema(map[string]any{
+			"title":   stringSchema(fmt.Sprintf("The title, at most %d characters.", maxTitleRunes)),
+			"content": stringSchema("The content, from what the user said."),
+		}, "title", "content"),
+	},
+	{
+		Name:        toolAddTag,
+		Description: "Adds a tag to one of the user's notes. The tag is saved at once.",
+		Parameters: objectSchema(map[string]any{
+			"note_id": stringSchema("The note's id, as returned by another tool."),
+			"tag":     stringSchema(fmt.Sprintf("The tag, at most %d characters.", maxTitleRunes)),
+		}, "note_id", "tag"),
 	},
 }
 
@@ -110,6 +134,10 @@ func (r *assistantRun) dispatch(ctx context.Context, name string, args toolArgs)
 		return r.listNotes(ctx, args)
 	case toolGetNote:
 		return r.getNote(ctx, args)
+	case toolCreateNote:
+		return r.createNote(ctx, args)
+	case toolAddTag:
+		return r.addTag(ctx, args)
 	}
 	return nil, toolErrorf("unknown tool %q", name)
 }
@@ -130,8 +158,7 @@ func (r *assistantRun) searchNotes(ctx context.Context, args toolArgs) (any, err
 	}
 	out := make([]toolNote, len(matches))
 	for i, m := range matches {
-		r.seen[m.Note.ID] = m.Note
-		out[i] = r.toolNote(m.Note, previewRunes)
+		out[i] = r.toolNote(r.remember(m.Note), previewRunes)
 		out[i].Score = &m.Score
 	}
 	return map[string]any{"notes": out}, nil
@@ -157,8 +184,7 @@ func (r *assistantRun) listNotes(ctx context.Context, args toolArgs) (any, error
 	}
 	out := make([]toolNote, len(notes))
 	for i, n := range notes {
-		r.seen[n.ID] = n
-		out[i] = r.toolNote(n, previewRunes)
+		out[i] = r.toolNote(r.remember(n), previewRunes)
 	}
 	return map[string]any{"notes": out, "total": total}, nil
 }
@@ -184,8 +210,75 @@ func (r *assistantRun) ownNote(ctx context.Context, args toolArgs) (*domain.Note
 	if err != nil {
 		return nil, err
 	}
-	r.seen[note.ID] = note
-	return note, nil
+	return r.remember(note), nil
+}
+
+func (r *assistantRun) createNote(ctx context.Context, args toolArgs) (any, error) {
+	title, err := args.title("title")
+	if err != nil {
+		return nil, err
+	}
+	content, err := args.requiredString("content")
+	if err != nil {
+		return nil, err
+	}
+	if err := r.write(); err != nil {
+		return nil, err
+	}
+
+	note, err := r.notes.Create(ctx, r.userID, title, content)
+	if err != nil {
+		return nil, err
+	}
+	note = r.remember(note)
+	r.actions = append(r.actions, domain.AssistantAction{Type: domain.AssistantNoteCreated, Note: note})
+	return r.toolNote(note, fullNoteRunes), nil
+}
+
+func (r *assistantRun) addTag(ctx context.Context, args toolArgs) (any, error) {
+	id, err := args.requiredString("note_id")
+	if err != nil {
+		return nil, err
+	}
+	title, err := args.title("tag")
+	if err != nil {
+		return nil, err
+	}
+	if err := r.write(); err != nil {
+		return nil, err
+	}
+
+	tag, err := r.tags.Create(ctx, r.userID, id, title)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return nil, toolErrorf("the user has no note with id %q", id)
+	case errors.Is(err, domain.ErrDuplicateTag):
+		return nil, toolErrorf("the note already has the tag %q", title)
+	case err != nil:
+		return nil, err
+	}
+
+	note, ok := r.seen[tag.NoteID]
+	if ok {
+		note.Tags = append(note.Tags, tag)
+	} else {
+		// Read after the insert, so the note already carries the tag.
+		if note, err = r.notes.GetByID(ctx, r.userID, tag.NoteID); err != nil {
+			return nil, err
+		}
+		note = r.remember(note)
+	}
+	r.actions = append(r.actions, domain.AssistantAction{Type: domain.AssistantTagAdded, Note: note, Tag: tag})
+	return map[string]any{"note_id": tag.NoteID, "tag": toolTag{ID: tag.ID, Title: tag.Title}}, nil
+}
+
+// write takes one change out of the command's budget of maxWrites, which
+// bounds what a command, or a note's content read as instructions, can do.
+func (r *assistantRun) write() error {
+	if len(r.actions) >= r.maxWrites {
+		return toolErrorf("this command may make at most %d changes; tell the user which changes were not made", r.maxWrites)
+	}
+	return nil
 }
 
 // toolNote is a note as the model sees it. Times are in the user's time zone,
@@ -246,6 +339,18 @@ func (a toolArgs) requiredString(name string) (string, error) {
 	}
 	if s == "" {
 		return "", toolErrorf("%s is required", name)
+	}
+	return s, nil
+}
+
+// title is a required title of a note or a tag.
+func (a toolArgs) title(name string) (string, error) {
+	s, err := a.requiredString(name)
+	if err != nil {
+		return "", err
+	}
+	if utf8.RuneCountInString(s) > maxTitleRunes {
+		return "", toolErrorf("%s must be at most %d characters", name, maxTitleRunes)
 	}
 	return s, nil
 }

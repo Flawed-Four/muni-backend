@@ -22,7 +22,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The assistant reads the command in natural language, finds the caller's notes it is about and answers in the command's language. Each command takes several Gemini calls, so it can take a few seconds.",
+                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved; at most ASSISTANT_MAX_WRITES per command. Each command takes several Gemini calls, so it can take a few seconds.",
                 "consumes": [
                     "application/json"
                 ],
@@ -64,7 +64,7 @@ const docTemplate = `{
                         }
                     },
                     "503": {
-                        "description": "Gemini unavailable",
+                        "description": "Gemini unavailable. Changes the command made before the failure stay saved.",
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }
@@ -912,6 +912,35 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "dto.AssistantActionResponse": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "description": "Note is the note created, or the note the tag was added to, as it is after the command.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteResponse"
+                        }
+                    ]
+                },
+                "tag": {
+                    "description": "Tag is the tag added; only for tag_added.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteTagResponse"
+                        }
+                    ]
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "note_created",
+                        "tag_added"
+                    ],
+                    "example": "note_created"
+                }
+            }
+        },
         "dto.AssistantCommandRequest": {
             "type": "object",
             "required": [
@@ -942,6 +971,13 @@ const docTemplate = `{
         "dto.AssistantResponse": {
             "type": "object",
             "properties": {
+                "actions": {
+                    "description": "Actions are the changes the command made, in order. They are already saved.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AssistantActionResponse"
+                    }
+                },
                 "notes": {
                     "description": "Notes are the notes the reply is about, for the app to display.",
                     "type": "array",

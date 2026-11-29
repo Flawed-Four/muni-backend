@@ -77,7 +77,7 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 		return nil, nil, err
 	}
 	assistantOptions := ProvideAssistantOptions(cfg)
-	assistantUsecase, err := usecase.NewAssistantUsecase(gemini, noteUsecase, assistantOptions)
+	assistantUsecase, err := usecase.NewAssistantUsecase(gemini, noteUsecase, noteTagUsecase, assistantOptions)
 	if err != nil {
 		cleanup3()
 		cleanup2()

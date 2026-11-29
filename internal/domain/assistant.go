@@ -19,4 +19,24 @@ type AssistantResult struct {
 	// Shown are the notes the reply is about, with their tags: the matches of a
 	// lookup, or the candidates when the assistant asks which note was meant.
 	Shown []*Note
+	// Actions are the changes the command made, in order. They are already
+	// saved.
+	Actions []AssistantAction
+}
+
+type AssistantActionType string
+
+const (
+	AssistantNoteCreated AssistantActionType = "note_created"
+	AssistantTagAdded    AssistantActionType = "tag_added"
+)
+
+// AssistantAction is one change a command made.
+type AssistantAction struct {
+	Type AssistantActionType
+	// Note is the note created, or the note the tag was added to, as it is at
+	// the end of the command.
+	Note *Note
+	// Tag is the tag added; nil for AssistantNoteCreated.
+	Tag *NoteTag
 }

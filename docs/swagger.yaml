@@ -1,5 +1,23 @@
 basePath: /api/v1
 definitions:
+  dto.AssistantActionResponse:
+    properties:
+      note:
+        allOf:
+        - $ref: '#/definitions/dto.NoteResponse'
+        description: Note is the note created, or the note the tag was added to, as
+          it is after the command.
+      tag:
+        allOf:
+        - $ref: '#/definitions/dto.NoteTagResponse'
+        description: Tag is the tag added; only for tag_added.
+      type:
+        enum:
+        - note_created
+        - tag_added
+        example: note_created
+        type: string
+    type: object
   dto.AssistantCommandRequest:
     properties:
       text:
@@ -22,6 +40,12 @@ definitions:
     type: object
   dto.AssistantResponse:
     properties:
+      actions:
+        description: Actions are the changes the command made, in order. They are
+          already saved.
+        items:
+          $ref: '#/definitions/dto.AssistantActionResponse'
+        type: array
       notes:
         description: Notes are the notes the reply is about, for the app to display.
         items:
@@ -279,8 +303,10 @@ paths:
       consumes:
       - application/json
       description: The assistant reads the command in natural language, finds the
-        caller's notes it is about and answers in the command's language. Each command
-        takes several Gemini calls, so it can take a few seconds.
+        caller's notes it is about, creates notes and adds tags when asked, and answers
+        in the command's language. The changes in "actions" are already saved; at
+        most ASSISTANT_MAX_WRITES per command. Each command takes several Gemini calls,
+        so it can take a few seconds.
       parameters:
       - description: Command
         in: body
@@ -304,7 +330,8 @@ paths:
           schema:
             $ref: '#/definitions/response.Error'
         "503":
-          description: Gemini unavailable
+          description: Gemini unavailable. Changes the command made before the failure
+            stay saved.
           schema:
             $ref: '#/definitions/response.Error'
       security:

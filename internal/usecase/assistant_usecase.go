@@ -17,8 +17,9 @@ const maxShownNotes = 20
 
 // AssistantOptions bounds every command; config.AssistantConfig documents them.
 type AssistantOptions struct {
-	MaxSteps int
-	Timeout  time.Duration
+	MaxSteps  int
+	MaxWrites int
+	Timeout   time.Duration
 }
 
 // AssistantUsecase carries out commands about notes given in natural language.
@@ -28,25 +29,29 @@ type AssistantOptions struct {
 type AssistantUsecase struct {
 	llm   domain.LanguageModel
 	notes *NoteUsecase
+	tags  *NoteTagUsecase
 	opts  AssistantOptions
 }
 
-func NewAssistantUsecase(llm domain.LanguageModel, notes *NoteUsecase, opts AssistantOptions) (*AssistantUsecase, error) {
+func NewAssistantUsecase(llm domain.LanguageModel, notes *NoteUsecase, tags *NoteTagUsecase, opts AssistantOptions) (*AssistantUsecase, error) {
 	switch {
 	// One step to call tools and one to answer with their results.
 	case opts.MaxSteps < 2:
 		return nil, fmt.Errorf("assistant max steps must be at least 2, got %d", opts.MaxSteps)
+	case opts.MaxWrites < 1:
+		return nil, fmt.Errorf("assistant max writes must be at least 1, got %d", opts.MaxWrites)
 	case opts.Timeout <= 0:
 		return nil, fmt.Errorf("assistant timeout must be positive, got %s", opts.Timeout)
 	}
-	return &AssistantUsecase{llm: llm, notes: notes, opts: opts}, nil
+	return &AssistantUsecase{llm: llm, notes: notes, tags: tags, opts: opts}, nil
 }
 
 // Run carries out one command. Each model step is one Generate call, and the
 // tools it asks for run before the next step. The last step may not call
 // tools, so the model always ends with a reply. A tool failure the model can
-// recover from (an unknown note, a bad argument) goes back to the model; any
-// other error ends the command.
+// recover from (an unknown note, a bad argument, the write limit) goes back to
+// the model; any other error ends the command, and the changes it made before
+// stay saved.
 func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand) (*domain.AssistantResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, u.opts.Timeout)
 	defer cancel()
@@ -55,7 +60,14 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 	if loc == nil {
 		loc = time.UTC
 	}
-	run := &assistantRun{notes: u.notes, userID: cmd.UserID, loc: loc, seen: map[string]*domain.Note{}}
+	run := &assistantRun{
+		notes:     u.notes,
+		tags:      u.tags,
+		userID:    cmd.UserID,
+		loc:       loc,
+		maxWrites: u.opts.MaxWrites,
+		seen:      map[string]*domain.Note{},
+	}
 
 	system := assistantSystemPrompt(time.Now().In(loc))
 	req := domain.LLMRequest{Input: []domain.LLMPart{{Text: cmd.Text}}}
@@ -87,12 +99,27 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 
 // assistantRun is the state of one command.
 type assistantRun struct {
-	notes  *NoteUsecase
-	userID string
-	loc    *time.Location
-	// seen holds every note a tool returned, so the notes of the reply need no
-	// second read.
-	seen map[string]*domain.Note
+	notes     *NoteUsecase
+	tags      *NoteTagUsecase
+	userID    string
+	loc       *time.Location
+	maxWrites int
+	// seen holds one *Note per id for every note a tool read or wrote, so the
+	// notes of the reply need no second read and every action shows a note as
+	// it is at the end of the command.
+	seen    map[string]*domain.Note
+	actions []domain.AssistantAction
+}
+
+// remember keeps note as the command's copy of that note and returns it. A
+// note read again is copied into the pointer already handed out.
+func (r *assistantRun) remember(note *domain.Note) *domain.Note {
+	if old, ok := r.seen[note.ID]; ok {
+		*old = *note
+		return old
+	}
+	r.seen[note.ID] = note
+	return note
 }
 
 // finish turns the model's last answer into the result. The answer should
@@ -112,7 +139,7 @@ func (r *assistantRun) finish(ctx context.Context, text string) (*domain.Assista
 	if err != nil {
 		return nil, err
 	}
-	return &domain.AssistantResult{Reply: strings.TrimSpace(reply.Reply), Shown: shown}, nil
+	return &domain.AssistantResult{Reply: strings.TrimSpace(reply.Reply), Shown: shown, Actions: r.actions}, nil
 }
 
 // shownNotes returns the user's notes with the given IDs, in order and without
@@ -139,7 +166,7 @@ func (r *assistantRun) shownNotes(ctx context.Context, ids []string) ([]*domain.
 			if err != nil {
 				return nil, err
 			}
-			note = n
+			note = r.remember(n)
 		}
 		shown = append(shown, note)
 	}

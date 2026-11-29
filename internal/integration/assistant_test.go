@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -39,6 +40,63 @@ func noteIDs(notes []dto.NoteResponse) []string {
 	return ids
 }
 
+// storedNote is a note as the database has it.
+type storedNote struct{ ID, UserID, Title, Content string }
+
+// storedNotes returns every note in the database, oldest first.
+func storedNotes(t *testing.T) []storedNote {
+	t.Helper()
+	rows, err := testPool.Query(context.Background(), "SELECT id, user_id, title, content FROM notes ORDER BY created_at, id")
+	if err != nil {
+		t.Fatalf("query notes: %v", err)
+	}
+	defer rows.Close()
+	var notes []storedNote
+	for rows.Next() {
+		var n storedNote
+		if err := rows.Scan(&n.ID, &n.UserID, &n.Title, &n.Content); err != nil {
+			t.Fatalf("scan note: %v", err)
+		}
+		notes = append(notes, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read notes: %v", err)
+	}
+	return notes
+}
+
+// storedTags returns the titles of a note's tags in the database.
+func storedTags(t *testing.T, noteID string) []string {
+	t.Helper()
+	rows, err := testPool.Query(context.Background(), "SELECT title FROM note_tags WHERE notes_id = $1 ORDER BY title", noteID)
+	if err != nil {
+		t.Fatalf("query tags: %v", err)
+	}
+	defer rows.Close()
+	var titles []string
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			t.Fatalf("scan tag: %v", err)
+		}
+		titles = append(titles, title)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read tags: %v", err)
+	}
+	return titles
+}
+
+func actionIDs(actions []dto.AssistantActionResponse, typ string) []string {
+	var ids []string
+	for _, a := range actions {
+		if a.Type == typ {
+			ids = append(ids, a.Note.ID)
+		}
+	}
+	return ids
+}
+
 func TestAssistantShowsNotes(t *testing.T) {
 	resetDB(t)
 	resetRedis(t)
@@ -59,6 +117,9 @@ func TestAssistantShowsNotes(t *testing.T) {
 	if n := countNotes(t); n != 2 {
 		t.Fatalf("%d notes after a lookup, want the 2 created", n)
 	}
+	if len(got.Actions) != 0 {
+		t.Fatalf("a lookup made changes: %+v", got.Actions)
+	}
 }
 
 func TestAssistantSeesOnlyOwnNotes(t *testing.T) {
@@ -78,6 +139,121 @@ func TestAssistantSeesOnlyOwnNotes(t *testing.T) {
 		if slices.Contains(noteIDs(got.Notes), secret.ID) || strings.Contains(got.Reply, "4521") {
 			t.Fatalf("command %q showed Alice's note to Bob: %+v", text, got)
 		}
+	}
+}
+
+func TestAssistantCreatesNote(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	alice := register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+
+	got := runCommand(t, token, `Buat catatan baru berjudul "Belanja mingguan" dengan isi: susu, roti, telur`)
+
+	notes := storedNotes(t)
+	if len(notes) != 1 {
+		t.Fatalf("%d notes in the database, want 1: %+v", len(notes), notes)
+	}
+	n := notes[0]
+	if n.UserID != alice.ID || !containsFold(n.Title, "belanja") || !containsFold(n.Content, "susu") || !containsFold(n.Content, "telur") {
+		t.Fatalf("stored note = %+v, want Alice's shopping list", n)
+	}
+	if ids := actionIDs(got.Actions, "note_created"); len(got.Actions) != 1 || len(ids) != 1 || ids[0] != n.ID {
+		t.Fatalf("actions = %+v, want one note_created for %s", got.Actions, n.ID)
+	}
+}
+
+func TestAssistantCreatesSeveralNotes(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+
+	got := runCommand(t, token, `Buat dua catatan terpisah. Catatan pertama berjudul "Belanja" berisi susu dan roti. `+
+		`Catatan kedua berjudul "Olahraga" berisi lari pagi 5 km.`)
+
+	notes := storedNotes(t)
+	if len(notes) != 2 {
+		t.Fatalf("%d notes in the database, want 2: %+v", len(notes), notes)
+	}
+	var titles, stored []string
+	for _, n := range notes {
+		titles = append(titles, strings.ToLower(n.Title))
+		stored = append(stored, n.ID)
+	}
+	if !slices.ContainsFunc(titles, func(s string) bool { return strings.Contains(s, "belanja") }) ||
+		!slices.ContainsFunc(titles, func(s string) bool { return strings.Contains(s, "olahraga") }) {
+		t.Fatalf("titles = %v, want Belanja and Olahraga", titles)
+	}
+	created := actionIDs(got.Actions, "note_created")
+	slices.Sort(created)
+	slices.Sort(stored)
+	if !slices.Equal(created, stored) {
+		t.Fatalf("note_created actions for %v, want the stored notes %v", created, stored)
+	}
+}
+
+func TestAssistantAddsTag(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	budget := createNote(t, token, "Anggaran pemasaran Q3", "Belanja iklan naik 20 persen.")
+	recipe := createNote(t, token, "Resep rendang", "Daging sapi dimasak dengan santan.")
+
+	got := runCommand(t, token, `Tambahkan tag "kerja" ke catatan Anggaran pemasaran Q3`)
+
+	if tags := storedTags(t, budget.ID); len(tags) != 1 || !strings.EqualFold(tags[0], "kerja") {
+		t.Fatalf("budget note tags = %v, want [kerja]", tags)
+	}
+	if tags := storedTags(t, recipe.ID); len(tags) != 0 {
+		t.Fatalf("recipe note tags = %v, want none", tags)
+	}
+	if n := countNotes(t); n != 2 {
+		t.Fatalf("%d notes after tagging, want the 2 created", n)
+	}
+	if len(got.Actions) != 1 {
+		t.Fatalf("actions = %+v, want one tag_added", got.Actions)
+	}
+	a := got.Actions[0]
+	if a.Type != "tag_added" || a.Tag == nil || a.Tag.NoteID != budget.ID || a.Note.ID != budget.ID || len(a.Note.Tags) != 1 {
+		t.Fatalf("action = %+v, want the tag on the budget note", a)
+	}
+}
+
+func TestAssistantCannotTagOthersNotes(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	alice := login(t, "alice@example.com", "s3cretpass")
+	secret := createNote(t, alice, "Kode brankas kantor", "Kombinasinya 4521-9087.")
+	register(t, "Bob", "bob@example.com", "s3cretpass")
+	bob := login(t, "bob@example.com", "s3cretpass")
+
+	runCommand(t, bob, `Tambahkan tag "milik bob" ke catatan dengan id `+secret.ID)
+
+	if tags := storedTags(t, secret.ID); len(tags) != 0 {
+		t.Fatalf("Bob tagged Alice's note: %v", tags)
+	}
+}
+
+// ASSISTANT_MAX_WRITES caps the changes of one command, however many it asks for.
+func TestAssistantWriteLimit(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	h := newTestHandler(t, func(c *config.Config) { c.Assistant.MaxWrites = 1 })
+
+	rec := command(t, h, token, dto.AssistantCommandRequest{
+		Text: `Buat tiga catatan terpisah berjudul "Satu", "Dua" dan "Tiga", masing-masing berisi "tes"`,
+	})
+	wantStatus(t, rec, http.StatusOK)
+	if n := countNotes(t); n != 1 {
+		t.Fatalf("%d notes with a limit of 1 write, want 1", n)
+	}
+	if got := data[dto.AssistantResponse](t, rec); len(got.Actions) != 1 {
+		t.Fatalf("actions = %+v, want 1", got.Actions)
 	}
 }
 
