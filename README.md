@@ -53,6 +53,7 @@ Vercel menjalankan `cmd/api/main.go` sebagai server Go biasa. `vercel.json` memi
    | `DB_SSLMODE` | `require` |
    | `TRUSTED_PLATFORM` | `X-Real-IP` |
    | `GEMINI_API_KEY` | dari [Google AI Studio](https://aistudio.google.com/apikey); wajib, aplikasi tidak mau start tanpanya |
+   | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS`, `SMTP_TLS_MODE` | dari penyedia email; wajib, lihat [Email](#email) |
 
 4. Samakan `regions` di `vercel.json` dengan region database.
 5. Setelah deploy, cek `/api/v1/health`.
@@ -74,7 +75,7 @@ Yang perlu diperhatikan:
   Lokal cukup `make migrate-down` lalu `make migrate-up`, atau `docker compose down -v` lalu `make docker-up`.
 - **Ganti model embedding.** Setelah deploy dengan `GEMINI_EMBEDDING_MODEL` baru, jalankan `make reindex` dari komputer lokal dengan `.env` yang mengarah ke database produksi (koneksi langsung). `cmd/reindex` tidak ikut ter-deploy di Vercel. Sampai reindex selesai, note lama tidak muncul di hasil pencarian.
 - **Redis wajib.** Percakapan dan rate limit asisten disimpan di Redis, jadi aplikasi menolak start jika Redis tidak bisa dihubungi. Pakai Redis eksternal (misalnya Upstash dengan `REDIS_TLS=true`) dengan policy `noeviction` (lihat [Redis](#redis)).
-- **Layanan lain.** SMTP belum dipakai fitur mana pun. Saat mulai dipakai, harus berupa layanan eksternal.
+- **SMTP wajib.** Registrasi mengirim kode verifikasi lewat email (lihat [Registrasi dan verifikasi email](#registrasi-dan-verifikasi-email)), jadi aplikasi menolak start jika `SMTP_FROM_ADDRESS` atau `SMTP_TLS_MODE` tidak valid. Pakai layanan SMTP eksternal. Domain pengirimnya sebaiknya sudah diatur SPF/DKIM supaya email tidak masuk spam.
 
 ## Perintah
 
@@ -97,6 +98,8 @@ Setelah mengubah `db/queries/*.sql` atau skema migrasi jalankan `make sqlc`; set
 |---|---|---|
 | GET | `/api/v1/health` | – |
 | POST | `/api/v1/auth/register` | – |
+| POST | `/api/v1/auth/register/verify` | – |
+| POST | `/api/v1/auth/register/resend` | – |
 | POST | `/api/v1/auth/login` | – |
 | POST | `/api/v1/auth/logout` | Bearer session token |
 | POST | `/api/v1/auth/logout-all` | Bearer session token |
@@ -107,6 +110,43 @@ Setelah mengubah `db/queries/*.sql` atau skema migrasi jalankan `make sqlc`; set
 Autentikasi bersifat stateful: `login` membuat baris di tabel `sessions` dan mengembalikan token opaque acak (hanya hash SHA-256-nya yang disimpan). Setiap request memeriksa sesi di DB, sehingga logout / revoke langsung berlaku. Masa berlaku diatur lewat `SESSION_TTL` (default `24h`).
 
 Endpoint note dan tag selengkapnya ada di Swagger UI. Endpoint asisten dijelaskan di [Asisten](#asisten-perintah-teks-dan-suara).
+
+### Registrasi dan verifikasi email
+
+Akun baru dibuat setelah emailnya terbukti milik pendaftar, lewat kode 6 digit yang dikirim ke email itu:
+
+```bash
+# 1. Daftar: belum ada user, kode dikirim ke email (202)
+curl -X POST localhost:8080/api/v1/auth/register -H 'Content-Type: application/json' \
+  -d '{"name":"Harun","email":"harun@example.com","password":"s3cretpass"}'
+# {"data":{"verification_id":"q3Yt0b8Rk2VbWl1cXz9aJw","email":"harun@example.com","expires_at":"…","resend_available_at":"…"}}
+
+# 2. Verifikasi: user dibuat dan langsung login (201), sama seperti respons /auth/login plus data user
+curl -X POST localhost:8080/api/v1/auth/register/verify -H 'Content-Type: application/json' \
+  -d '{"verification_id":"q3Yt0b8Rk2VbWl1cXz9aJw","code":"123456"}'
+# {"data":{"user":{…},"access_token":"…","token_type":"Bearer","expires_at":"…"}}
+
+# Kirim ulang kode (200), paling cepat pada resend_available_at
+curl -X POST localhost:8080/api/v1/auth/register/resend -H 'Content-Type: application/json' \
+  -d '{"verification_id":"q3Yt0b8Rk2VbWl1cXz9aJw"}'
+```
+
+- Sampai diverifikasi, registrasi hanya ada di Redis (`otp:register:pending:<verification_id>`) selama `REGISTER_OTP_TTL`, dengan password yang sudah di-hash bcrypt. Kode hanya disimpan dalam bentuk hash. Setelah kedaluwarsa, daftar ulang.
+- `verification_id` dipegang app, sedangkan kode ada di email, dan verifikasi butuh keduanya. Orang yang mendaftarkan email orang lain tidak bisa menyelesaikannya, dan tidak bisa mengunci email itu: setiap pendaftaran berdiri sendiri, dan yang pertama diverifikasi yang menang. Pendaftaran lain untuk email yang sama dijawab `409`.
+- Email yang sudah terdaftar ditolak `409` saat register, tanpa mengirim email.
+- Kode salah dijawab `400`. Kode salah ke-`REGISTER_OTP_MAX_ATTEMPTS` menghapus registrasi (`429`), jadi perlu daftar ulang. Kirim ulang membuat kode baru (kode lama tidak berlaku) dan jatah percobaan mulai dari awal.
+- Satu alamat menerima paling banyak `REGISTER_OTP_MAX_SENDS` email per `REGISTER_OTP_SEND_WINDOW`, siapa pun yang memintanya (`429`).
+- Email dikirim sinkron, jadi register dan resend menunggu satu round trip SMTP. Jika SMTP gagal, dijawab `503` dan registrasi baru tidak tersimpan.
+- Isi email berbahasa Inggris dan tidak memuat nama pendaftar, karena nama itu teks bebas dari siapa pun yang mendaftarkan alamat tersebut.
+- User yang sudah ada sebelum fitur ini dianggap terverifikasi; login tidak berubah.
+
+| Env | Default | Keterangan |
+|---|---|---|
+| `REGISTER_OTP_TTL` | `10m` | Masa berlaku kode, sekaligus registrasi yang menunggunya |
+| `REGISTER_OTP_MAX_ATTEMPTS` | `5` | Kode salah sebelum registrasi dihapus |
+| `REGISTER_OTP_RESEND_COOLDOWN` | `60s` | Jeda minimal antar kode dari satu registrasi; harus lebih kecil dari `REGISTER_OTP_TTL` |
+| `REGISTER_OTP_MAX_SENDS` | `5` | Email kode per alamat per `REGISTER_OTP_SEND_WINDOW` |
+| `REGISTER_OTP_SEND_WINDOW` | `1h` | |
 
 ## Pencarian semantik note
 
@@ -193,7 +233,7 @@ Jika aplikasi berjalan di belakang load balancer atau reverse proxy, isi `TRUSTE
 
 ## Email
 
-Pengiriman email lewat SMTP ada di `internal/infrastructure/email`, di belakang interface `domain.EmailSender`. Usecase yang perlu mengirim email cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Saat ini belum ada fitur yang memakainya.
+Pengiriman email lewat SMTP ada di `internal/infrastructure/email`, di belakang interface `domain.EmailSender`. Usecase yang perlu mengirim email cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Registrasi memakainya untuk mengirim kode verifikasi, jadi konfigurasi SMTP divalidasi saat aplikasi start. Server yang tidak bisa dihubungi atau menolak pesan dijawab `503`; detailnya hanya masuk log.
 
 Di lokal, `make docker-up` menyalakan Mailpit, yang menangkap semua email tanpa benar-benar mengirimkannya. Hasilnya bisa dilihat di http://localhost:8025.
 
@@ -202,7 +242,7 @@ Di lokal, `make docker-up` menyalakan Mailpit, yang menangkap semua email tanpa 
 | `SMTP_HOST` | `localhost` | |
 | `SMTP_PORT` | `587` | `.env.example` memakai `1025` untuk Mailpit |
 | `SMTP_USERNAME` / `SMTP_PASSWORD` | kosong | Jika username kosong, koneksi tanpa auth |
-| `SMTP_FROM_ADDRESS` | kosong | Wajib diisi saat email mulai dipakai |
+| `SMTP_FROM_ADDRESS` | kosong | Wajib; aplikasi tidak mau start tanpa alamat yang valid |
 | `SMTP_FROM_NAME` | `Muni` | |
 | `SMTP_TLS_MODE` | `starttls` | `starttls` (port 587), `tls` (port 465), atau `none` (hanya untuk Mailpit) |
 | `SMTP_TIMEOUT` | `10s` | |
@@ -211,12 +251,12 @@ Mode `starttls` gagal jika server tidak mendukung TLS; tidak ada fallback ke pla
 
 ## Redis
 
-Data berumur pendek yang dipakai bersama antar-instance (cache, OTP, rate limit) disimpan di Redis lewat interface `domain.KeyValueStore`, implementasinya ada di `internal/infrastructure/kvstore`. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Asisten memakainya untuk percakapan (`assistant:conv:<id>` dan lock `assistant:lock:<id>`) dan rate limit (`assistant:rate:<user id>`), jadi aplikasi gagal start jika Redis tidak bisa dihubungi.
+Data berumur pendek yang dipakai bersama antar-instance (cache, OTP, rate limit) disimpan di Redis lewat interface `domain.KeyValueStore`, implementasinya ada di `internal/infrastructure/kvstore`. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Asisten memakainya untuk percakapan (`assistant:conv:<id>` dan lock `assistant:lock:<id>`) dan rate limit (`assistant:rate:<user id>`). Registrasi menyimpan di sana pendaftaran yang menunggu kode (`otp:register:pending:<id>`), jumlah percobaan (`otp:register:attempts:<id>`), cooldown kirim ulang (`otp:register:cooldown:<id>`), dan jumlah email per alamat (`otp:register:sends:<email>`). Karena itu aplikasi gagal start jika Redis tidak bisa dihubungi.
 
 | Kebutuhan | Method |
 |---|---|
 | Cache | `Get`, `Set`, `Delete` |
-| OTP | `Set` dan `GetDel` (kode sekali pakai), `Incr` (batas percobaan), `SetNX` (cooldown kirim ulang) |
+| OTP registrasi | `Set` dan `Get` (registrasi pending), `Delete` (setelah user dibuat), `Incr` (batas percobaan dan email per alamat), `SetNX` (cooldown kirim ulang) |
 | Rate limit | `Incr` (fixed window) |
 | Percakapan asisten | `Get` dan `Set` (state), `SetNX` dan `Delete` (lock) |
 
@@ -287,6 +327,7 @@ Test bersifat integrasi penuh: tanpa mock, berjalan di atas PostgreSQL asli (ser
 - `TestMain` menjalankan migrasi asli dari `db/migrations`, lalu membangun aplikasi lewat `di.InitializeApp` — graf Wire yang sama dengan produksi.
 - Test ada di `internal/integration`; tabel di-`TRUNCATE` di awal tiap test.
 - Test email membaca hasil pengiriman lewat REST API Mailpit; inbox dikosongkan di awal tiap test.
+- Helper `register` menjalankan alur registrasi lengkap: register, membaca kode dari email terbaru di Mailpit, lalu verify. Karena verify langsung login, user sudah punya satu sesi setelahnya.
 - Test Redis mengosongkan Redis test dengan `FLUSHDB` di awal tiap test.
 - Test logging mengalihkan logger default ke buffer JSON selama test berjalan (`captureLogs`). Log test lain ditulis sebagai teks ke stderr dengan level `TEST_LOG_LEVEL` (default `info`).
 - Port dapat diubah dengan `TEST_DB_PORT`, `TEST_SMTP_PORT`, `TEST_MAILPIT_PORT`, dan `TEST_REDIS_PORT`; image dengan `POSTGRES_IMAGE` dan `REDIS_IMAGE`.
