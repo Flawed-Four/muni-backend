@@ -51,10 +51,10 @@ func doWith(t *testing.T, h http.Handler, method, path string, body any, token s
 	return serve(h, req)
 }
 
-// embedOutage forwards every request to the real Gemini API except embedding
-// calls, which it answers with 503, standing in for a Gemini outage. It returns
-// the proxy's URL for GEMINI_BASE_URL and the number of embedding calls refused.
-func embedOutage(t *testing.T) (string, *atomic.Int32) {
+// geminiOutage forwards every request to the real Gemini API except those
+// refuse matches, which it answers with 503, standing in for a Gemini outage. It
+// returns the proxy's URL for GEMINI_BASE_URL and the number of requests refused.
+func geminiOutage(t *testing.T, refuse func(*http.Request) bool) (string, *atomic.Int32) {
 	t.Helper()
 	gemini, err := url.Parse("https://generativelanguage.googleapis.com")
 	if err != nil {
@@ -64,7 +64,7 @@ func embedOutage(t *testing.T) (string, *atomic.Int32) {
 
 	var refused atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, ":batchEmbedContents") || strings.HasSuffix(r.URL.Path, ":embedContent") {
+		if refuse(r) {
 			refused.Add(1)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -75,6 +75,11 @@ func embedOutage(t *testing.T) (string, *atomic.Int32) {
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL, &refused
+}
+
+// isEmbedCall matches the embedding requests of llm.GeminiEmbedder.
+func isEmbedCall(r *http.Request) bool {
+	return strings.HasSuffix(r.URL.Path, ":batchEmbedContents") || strings.HasSuffix(r.URL.Path, ":embedContent")
 }
 
 func TestNotesStoreEmbedding(t *testing.T) {
@@ -114,7 +119,7 @@ func TestNotesFailWhenEmbeddingIsUnavailable(t *testing.T) {
 	wantStatus(t, rec, http.StatusCreated)
 	note := data[dto.NoteResponse](t, rec)
 
-	baseURL, refused := embedOutage(t)
+	baseURL, refused := geminiOutage(t, isEmbedCall)
 	h := newTestHandler(t, func(c *config.Config) { c.Gemini.BaseURL = baseURL })
 	attempts := int32(testCfg.Gemini.MaxRetries + 1)
 

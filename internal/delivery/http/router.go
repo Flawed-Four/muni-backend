@@ -23,6 +23,7 @@ func NewRouter(
 	user *handler.UserHandler,
 	note *handler.NoteHandler,
 	noteTag *handler.NoteTagHandler,
+	assistant *handler.AssistantHandler,
 ) (*gin.Engine, error) {
 	// Must run before gin.New, which already prints debug output.
 	if cfg.App.Env == "production" {
@@ -64,6 +65,9 @@ func NewRouter(
 		protected.GET("/tags/:id", noteTag.GetByID)
 		protected.PUT("/tags/:id", noteTag.Update)
 		protected.DELETE("/tags/:id", noteTag.Delete)
+		// Assistant
+		protected.POST("/assistant/commands", assistant.Command)
+		protected.POST("/assistant/commands/audio", assistant.CommandAudio)
 	}
 
 	return r, nil

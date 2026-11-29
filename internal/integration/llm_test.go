@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -374,6 +376,30 @@ func TestGemini_Audio(t *testing.T) {
 	}
 }
 
+// isInteractionsCall matches the requests of llm.Gemini.Generate.
+func isInteractionsCall(r *http.Request) bool {
+	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/interactions")
+}
+
+func TestGemini_Outage(t *testing.T) {
+	baseURL, refused := geminiOutage(t, isInteractionsCall)
+	cfg := *testCfg
+	cfg.Gemini.BaseURL = baseURL
+	g, cleanup, err := llm.NewGemini(&cfg)
+	if err != nil {
+		t.Fatalf("NewGemini: %v", err)
+	}
+	t.Cleanup(cleanup)
+
+	_, err = g.Generate(context.Background(), domain.LLMRequest{Input: text("Say hello.")})
+	if !errors.Is(err, domain.ErrLanguageModelUnavailable) {
+		t.Fatalf("Generate error = %v, want ErrLanguageModelUnavailable", err)
+	}
+	if got, want := refused.Load(), int32(cfg.Gemini.MaxRetries+1); got != want {
+		t.Fatalf("generation was tried %d times, want %d (GEMINI_MAX_RETRIES + 1)", got, want)
+	}
+}
+
 func TestGemini_RejectsInvalidRequest(t *testing.T) {
 	g := newLLM(t)
 	audio := func(data []byte, mimeType string) []domain.LLMPart {
@@ -407,6 +433,22 @@ func TestGemini_RejectsInvalidRequest(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("Generate error = %v, want it to contain %q", err, tt.want)
 			}
+			// Our own validation is a bug in the caller, not an outage.
+			if errors.Is(err, domain.ErrLanguageModelUnavailable) {
+				t.Fatalf("Generate error = %v, want it not to be ErrLanguageModelUnavailable", err)
+			}
 		})
+	}
+
+	// The MIME type comes from the client that recorded the audio, so these
+	// errors carry a sentinel the handler answers with 415.
+	for _, mimeType := range []string{"video/mp4", "", "audio/x-unknown"} {
+		_, err := g.Generate(context.Background(), domain.LLMRequest{Input: audio([]byte{1}, mimeType)})
+		if !errors.Is(err, domain.ErrUnsupportedAudio) {
+			t.Fatalf("Generate error for mime type %q = %v, want ErrUnsupportedAudio", mimeType, err)
+		}
+	}
+	if _, err := g.Generate(context.Background(), domain.LLMRequest{Input: audio(nil, "audio/wav")}); errors.Is(err, domain.ErrUnsupportedAudio) {
+		t.Fatalf("Generate error for empty audio = %v, want it not to be ErrUnsupportedAudio", err)
 	}
 }

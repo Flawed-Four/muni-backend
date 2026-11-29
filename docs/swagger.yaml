@@ -1,5 +1,116 @@
 basePath: /api/v1
 definitions:
+  dto.AssistantActionResponse:
+    properties:
+      note:
+        allOf:
+        - $ref: '#/definitions/dto.NoteResponse'
+        description: Note is the note created, or the note the tag was added to, as
+          it is after the command.
+      tag:
+        allOf:
+        - $ref: '#/definitions/dto.NoteTagResponse'
+        description: Tag is the tag added; only for tag_added.
+      type:
+        enum:
+        - note_created
+        - tag_added
+        example: note_created
+        type: string
+    type: object
+  dto.AssistantCommandRequest:
+    properties:
+      conversation_id:
+        description: ConversationID continues an earlier conversation, so that "the
+          second one" means something. Omit to start a new one.
+        example: 3q2-7wAAAAAAAAAAAAAAAA
+        maxLength: 64
+        type: string
+      text:
+        example: Tampilkan catatan saya soal anggaran
+        maxLength: 2000
+        type: string
+      timezone:
+        description: Timezone is an IANA time zone, so that "yesterday" means the
+          user's yesterday. Empty means UTC.
+        example: Asia/Jakarta
+        maxLength: 64
+        type: string
+    required:
+    - text
+    type: object
+  dto.AssistantEnvelope:
+    properties:
+      data:
+        $ref: '#/definitions/dto.AssistantResponse'
+    type: object
+  dto.AssistantProposalResponse:
+    properties:
+      content:
+        example: |-
+          susu, roti
+          telur
+        type: string
+      current:
+        allOf:
+        - $ref: '#/definitions/dto.NoteResponse'
+        description: |-
+          Current is the note as it was when proposed (for remove_tag, the note the tag is on). If its updated_at no
+          longer matches, the note was edited since.
+      tag:
+        allOf:
+        - $ref: '#/definitions/dto.NoteTagResponse'
+        description: Tag is the tag to remove; only for remove_tag.
+      title:
+        description: Title and Content are the whole note after an update_note, ready
+          for PUT /notes/{id}; empty otherwise.
+        example: Belanja
+        type: string
+      type:
+        enum:
+        - update_note
+        - delete_note
+        - remove_tag
+        example: update_note
+        type: string
+    type: object
+  dto.AssistantResponse:
+    properties:
+      actions:
+        description: Actions are the changes the command made, in order. They are
+          already saved.
+        items:
+          $ref: '#/definitions/dto.AssistantActionResponse'
+        type: array
+      conversation_id:
+        description: |-
+          ConversationID goes with the next command to continue this conversation. It expires after
+          ASSISTANT_CONVERSATION_TTL, and is empty when the conversation could not be saved.
+        example: 3q2-7wAAAAAAAAAAAAAAAA
+        type: string
+      heard:
+        description: Heard is what the assistant understood of a spoken command, word
+          for word; absent for a typed one.
+        example: Tampilkan catatan saya soal anggaran
+        type: string
+      notes:
+        description: Notes are the notes the reply is about, for the app to display.
+        items:
+          $ref: '#/definitions/dto.NoteResponse'
+        type: array
+      proposals:
+        description: |-
+          Proposals are changes nothing has made yet. Show each to the user and, once confirmed, send it: update_note
+          with PUT /notes/{current.id} and the title and content given here, delete_note with DELETE /notes/{current.id},
+          remove_tag with DELETE /tags/{tag.id}.
+        items:
+          $ref: '#/definitions/dto.AssistantProposalResponse'
+        type: array
+      reply:
+        description: Reply is the assistant's message, in the language of the command.
+        example: Ada satu catatan soal anggaran.
+        type: string
+    type: object
   dto.CreateNoteRequest:
     properties:
       content:
@@ -242,6 +353,130 @@ info:
   title: Muni API
   version: "1.0"
 paths:
+  /assistant/commands:
+    post:
+      consumes:
+      - application/json
+      description: 'The assistant reads the command in natural language, finds the
+        caller''s notes it is about, creates notes and adds tags when asked, and answers
+        in the command''s language. The changes in "actions" are already saved. Changes
+        to and deletions of existing notes and removals of tags are only returned
+        in "proposals": the app asks the user to confirm each and then calls PUT or
+        DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions
+        and proposals per command. Send the returned conversation_id with the next
+        command to continue the conversation; one command per conversation runs at
+        a time. Each command takes several Gemini calls, so it can take a few seconds.'
+      parameters:
+      - description: Command
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AssistantCommandRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dto.AssistantEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Unknown, expired or another user's conversation
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Another command of the conversation is still running
+          schema:
+            $ref: '#/definitions/response.Error'
+        "429":
+          description: More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW
+          schema:
+            $ref: '#/definitions/response.Error'
+        "503":
+          description: Gemini unavailable. Changes the command made before the failure
+            stay saved.
+          schema:
+            $ref: '#/definitions/response.Error'
+      security:
+      - BearerAuth: []
+      summary: Carry out a command about notes
+      tags:
+      - assistant
+  /assistant/commands/audio:
+    post:
+      consumes:
+      - multipart/form-data
+      description: Like POST /assistant/commands, with the command recorded as audio
+        (at most ASSISTANT_MAX_AUDIO_BYTES; wav, mp3, aiff, aac, ogg, flac, m4a, opus
+        or webm, named by the file part's Content-Type). The response adds "heard",
+        what the assistant understood, so the app can show it.
+      parameters:
+      - description: The spoken command
+        in: formData
+        name: audio
+        required: true
+        type: file
+      - description: Continues an earlier conversation
+        in: formData
+        name: conversation_id
+        type: string
+      - description: IANA time zone, e.g. Asia/Jakarta; empty means UTC
+        in: formData
+        name: timezone
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dto.AssistantEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Unknown, expired or another user's conversation
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: Another command of the conversation is still running
+          schema:
+            $ref: '#/definitions/response.Error'
+        "413":
+          description: Audio larger than ASSISTANT_MAX_AUDIO_BYTES
+          schema:
+            $ref: '#/definitions/response.Error'
+        "415":
+          description: Missing or unsupported audio type
+          schema:
+            $ref: '#/definitions/response.Error'
+        "429":
+          description: More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW
+          schema:
+            $ref: '#/definitions/response.Error'
+        "503":
+          description: Gemini unavailable. Changes the command made before the failure
+            stay saved.
+          schema:
+            $ref: '#/definitions/response.Error'
+      security:
+      - BearerAuth: []
+      summary: Carry out a spoken command about notes
+      tags:
+      - assistant
   /auth/login:
     post:
       consumes:

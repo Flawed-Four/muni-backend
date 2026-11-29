@@ -15,6 +15,178 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/assistant/commands": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved. Changes to and deletions of existing notes and removals of tags are only returned in \"proposals\": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id} or DELETE /tags/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Send the returned conversation_id with the next command to continue the conversation; one command per conversation runs at a time. Each command takes several Gemini calls, so it can take a few seconds.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assistant"
+                ],
+                "summary": "Carry out a command about notes",
+                "parameters": [
+                    {
+                        "description": "Command",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssistantCommandRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssistantEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown, expired or another user's conversation",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Another command of the conversation is still running",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Gemini unavailable. Changes the command made before the failure stay saved.",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/assistant/commands/audio": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Like POST /assistant/commands, with the command recorded as audio (at most ASSISTANT_MAX_AUDIO_BYTES; wav, mp3, aiff, aac, ogg, flac, m4a, opus or webm, named by the file part's Content-Type). The response adds \"heard\", what the assistant understood, so the app can show it.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assistant"
+                ],
+                "summary": "Carry out a spoken command about notes",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "The spoken command",
+                        "name": "audio",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Continues an earlier conversation",
+                        "name": "conversation_id",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA time zone, e.g. Asia/Jakarta; empty means UTC",
+                        "name": "timezone",
+                        "in": "formData"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssistantEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown, expired or another user's conversation",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Another command of the conversation is still running",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "413": {
+                        "description": "Audio larger than ASSISTANT_MAX_AUDIO_BYTES",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "415": {
+                        "description": "Missing or unsupported audio type",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Gemini unavailable. Changes the command made before the failure stay saved.",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/login": {
             "post": {
                 "consumes": [
@@ -855,6 +1027,148 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "dto.AssistantActionResponse": {
+            "type": "object",
+            "properties": {
+                "note": {
+                    "description": "Note is the note created, or the note the tag was added to, as it is after the command.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteResponse"
+                        }
+                    ]
+                },
+                "tag": {
+                    "description": "Tag is the tag added; only for tag_added.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteTagResponse"
+                        }
+                    ]
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "note_created",
+                        "tag_added"
+                    ],
+                    "example": "note_created"
+                }
+            }
+        },
+        "dto.AssistantCommandRequest": {
+            "type": "object",
+            "required": [
+                "text"
+            ],
+            "properties": {
+                "conversation_id": {
+                    "description": "ConversationID continues an earlier conversation, so that \"the second one\" means something. Omit to start a new one.",
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "3q2-7wAAAAAAAAAAAAAAAA"
+                },
+                "text": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "example": "Tampilkan catatan saya soal anggaran"
+                },
+                "timezone": {
+                    "description": "Timezone is an IANA time zone, so that \"yesterday\" means the user's yesterday. Empty means UTC.",
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "Asia/Jakarta"
+                }
+            }
+        },
+        "dto.AssistantEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/dto.AssistantResponse"
+                }
+            }
+        },
+        "dto.AssistantProposalResponse": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "example": "susu, roti\ntelur"
+                },
+                "current": {
+                    "description": "Current is the note as it was when proposed (for remove_tag, the note the tag is on). If its updated_at no\nlonger matches, the note was edited since.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteResponse"
+                        }
+                    ]
+                },
+                "tag": {
+                    "description": "Tag is the tag to remove; only for remove_tag.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteTagResponse"
+                        }
+                    ]
+                },
+                "title": {
+                    "description": "Title and Content are the whole note after an update_note, ready for PUT /notes/{id}; empty otherwise.",
+                    "type": "string",
+                    "example": "Belanja"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "update_note",
+                        "delete_note",
+                        "remove_tag"
+                    ],
+                    "example": "update_note"
+                }
+            }
+        },
+        "dto.AssistantResponse": {
+            "type": "object",
+            "properties": {
+                "actions": {
+                    "description": "Actions are the changes the command made, in order. They are already saved.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AssistantActionResponse"
+                    }
+                },
+                "conversation_id": {
+                    "description": "ConversationID goes with the next command to continue this conversation. It expires after\nASSISTANT_CONVERSATION_TTL, and is empty when the conversation could not be saved.",
+                    "type": "string",
+                    "example": "3q2-7wAAAAAAAAAAAAAAAA"
+                },
+                "heard": {
+                    "description": "Heard is what the assistant understood of a spoken command, word for word; absent for a typed one.",
+                    "type": "string",
+                    "example": "Tampilkan catatan saya soal anggaran"
+                },
+                "notes": {
+                    "description": "Notes are the notes the reply is about, for the app to display.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.NoteResponse"
+                    }
+                },
+                "proposals": {
+                    "description": "Proposals are changes nothing has made yet. Show each to the user and, once confirmed, send it: update_note\nwith PUT /notes/{current.id} and the title and content given here, delete_note with DELETE /notes/{current.id},\nremove_tag with DELETE /tags/{tag.id}.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AssistantProposalResponse"
+                    }
+                },
+                "reply": {
+                    "description": "Reply is the assistant's message, in the language of the command.",
+                    "type": "string",
+                    "example": "Ada satu catatan soal anggaran."
+                }
+            }
+        },
         "dto.CreateNoteRequest": {
             "type": "object",
             "required": [
