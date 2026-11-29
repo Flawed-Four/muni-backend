@@ -136,6 +136,15 @@ func loadTestConfig() *config.Config {
 			EmbeddingModel:   getenv("TEST_GEMINI_EMBEDDING_MODEL", "gemini-embedding-2"),
 			EmbeddingTimeout: 15 * time.Second,
 		},
+		Assistant: config.AssistantConfig{
+			MaxSteps:        8,
+			MaxWrites:       20,
+			Timeout:         2 * time.Minute,
+			ConversationTTL: 30 * time.Minute,
+			RateLimit:       1000,
+			RateWindow:      time.Hour,
+			MaxAudioBytes:   4 << 20,
+		},
 	}
 }
 

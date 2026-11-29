@@ -70,8 +70,24 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	noteHandler := handler.NewNoteHandler(noteUsecase)
 	noteTagUsecase := usecase.NewNoteTagUsecase(noteRepository, noteTagRepository)
 	noteTagHandler := handler.NewNoteTagHandler(noteTagUsecase)
-	engine, err := http.NewRouter(cfg, authUsecase, healthHandler, authHandler, userHandler, noteHandler, noteTagHandler)
+	gemini, cleanup3, err := llm.NewGemini(cfg)
 	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	assistantOptions := ProvideAssistantOptions(cfg)
+	assistantUsecase, err := usecase.NewAssistantUsecase(gemini, noteUsecase, assistantOptions)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	assistantHandler := handler.NewAssistantHandler(assistantUsecase)
+	engine, err := http.NewRouter(cfg, authUsecase, healthHandler, authHandler, userHandler, noteHandler, noteTagHandler, assistantHandler)
+	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
@@ -81,6 +97,7 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 		Server: server,
 	}
 	return app, func() {
+		cleanup3()
 		cleanup2()
 		cleanup()
 	}, nil
@@ -93,9 +110,9 @@ var infraSet = wire.NewSet(database.NewPgxPool, wire.Bind(new(handler.Pinger), n
 var repoSet = wire.NewSet(postgres.NewUserRepository, wire.Bind(new(domain.UserRepository), new(*postgres.UserRepository)), postgres.NewSessionRepository, wire.Bind(new(domain.SessionRepository), new(*postgres.SessionRepository)), postgres.NewNoteRepository, wire.Bind(new(domain.NoteRepository), new(*postgres.NoteRepository)), postgres.NewNoteTagRepository, wire.Bind(new(domain.NoteTagRepository), new(*postgres.NoteTagRepository)))
 
 var usecaseSet = wire.NewSet(
-	ProvideSessionTTL, usecase.NewAuthUsecase, usecase.NewUserUsecase, usecase.NewNoteUsecase, usecase.NewNoteTagUsecase,
+	ProvideSessionTTL, usecase.NewAuthUsecase, usecase.NewUserUsecase, usecase.NewNoteUsecase, usecase.NewNoteTagUsecase, ProvideAssistantOptions, usecase.NewAssistantUsecase,
 )
 
-var handlerSet = wire.NewSet(handler.NewHealthHandler, handler.NewAuthHandler, handler.NewUserHandler, handler.NewNoteHandler, handler.NewNoteTagHandler)
+var handlerSet = wire.NewSet(handler.NewHealthHandler, handler.NewAuthHandler, handler.NewUserHandler, handler.NewNoteHandler, handler.NewNoteTagHandler, handler.NewAssistantHandler)
 
 var httpSet = wire.NewSet(http.NewRouter, http.NewServer)

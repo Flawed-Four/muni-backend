@@ -174,7 +174,7 @@ Di produksi, Redis dengan `maxmemory` harus memakai policy `noeviction`: OTP dan
 
 ## Gemini (LLM)
 
-Pemanggilan LLM lewat interface `domain.LanguageModel`, diimplementasikan di `internal/infrastructure/llm` dengan Interactions API dari SDK resmi `google.golang.org/genai`. Input bisa teks dan/atau audio, output berupa teks. Mendukung function calling dan structured output (JSON Schema). Model default `gemini-3.5-flash-lite` dan thinking `low`; keduanya bisa diganti per request lewat `LLMRequest.Model` dan `LLMRequest.Thinking`. Implementasinya sudah terdaftar di Wire, tetapi belum ada fitur yang memakainya. Begitu ada yang memakainya, aplikasi gagal start jika modelnya tidak ada. `GEMINI_API_KEY` sendiri sudah wajib karena dipakai untuk embedding note.
+Pemanggilan LLM lewat interface `domain.LanguageModel`, diimplementasikan di `internal/infrastructure/llm` dengan Interactions API dari SDK resmi `google.golang.org/genai`. Input bisa teks dan/atau audio, output berupa teks. Mendukung function calling dan structured output (JSON Schema). Model default `gemini-3.5-flash-lite` dan thinking `low`; keduanya bisa diganti per request lewat `LLMRequest.Model` dan `LLMRequest.Thinking`. Dipakai oleh asisten perintah teks (`POST /api/v1/assistant/commands`), jadi aplikasi gagal start jika model `GEMINI_MODEL` tidak ada. `GEMINI_API_KEY` sendiri sudah wajib karena dipakai untuk embedding note.
 
 Cara pakai dari usecase:
 

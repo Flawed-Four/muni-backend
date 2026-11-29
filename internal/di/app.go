@@ -12,6 +12,14 @@ type App struct {
 	Server *http.Server
 }
 
+// ProvideAssistantOptions exposes the assistant's limits to the usecase layer.
+func ProvideAssistantOptions(cfg *config.Config) usecase.AssistantOptions {
+	return usecase.AssistantOptions{
+		MaxSteps: cfg.Assistant.MaxSteps,
+		Timeout:  cfg.Assistant.Timeout,
+	}
+}
+
 // ProvideSessionTTL exposes the configured session lifetime to the usecase layer.
 func ProvideSessionTTL(cfg *config.Config) usecase.SessionTTL {
 	return usecase.SessionTTL(cfg.Session.TTL)

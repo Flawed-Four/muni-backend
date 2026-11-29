@@ -15,6 +15,63 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/assistant/commands": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The assistant reads the command in natural language, finds the caller's notes it is about and answers in the command's language. Each command takes several Gemini calls, so it can take a few seconds.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assistant"
+                ],
+                "summary": "Carry out a command about notes",
+                "parameters": [
+                    {
+                        "description": "Command",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssistantCommandRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssistantEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Gemini unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/login": {
             "post": {
                 "consumes": [
@@ -855,6 +912,50 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "dto.AssistantCommandRequest": {
+            "type": "object",
+            "required": [
+                "text"
+            ],
+            "properties": {
+                "text": {
+                    "type": "string",
+                    "maxLength": 2000,
+                    "example": "Tampilkan catatan saya soal anggaran"
+                },
+                "timezone": {
+                    "description": "Timezone is an IANA time zone, so that \"yesterday\" means the user's yesterday. Empty means UTC.",
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "Asia/Jakarta"
+                }
+            }
+        },
+        "dto.AssistantEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/dto.AssistantResponse"
+                }
+            }
+        },
+        "dto.AssistantResponse": {
+            "type": "object",
+            "properties": {
+                "notes": {
+                    "description": "Notes are the notes the reply is about, for the app to display.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.NoteResponse"
+                    }
+                },
+                "reply": {
+                    "description": "Reply is the assistant's message, in the language of the command.",
+                    "type": "string",
+                    "example": "Ada satu catatan soal anggaran."
+                }
+            }
+        },
         "dto.CreateNoteRequest": {
             "type": "object",
             "required": [

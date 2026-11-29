@@ -1,5 +1,37 @@
 basePath: /api/v1
 definitions:
+  dto.AssistantCommandRequest:
+    properties:
+      text:
+        example: Tampilkan catatan saya soal anggaran
+        maxLength: 2000
+        type: string
+      timezone:
+        description: Timezone is an IANA time zone, so that "yesterday" means the
+          user's yesterday. Empty means UTC.
+        example: Asia/Jakarta
+        maxLength: 64
+        type: string
+    required:
+    - text
+    type: object
+  dto.AssistantEnvelope:
+    properties:
+      data:
+        $ref: '#/definitions/dto.AssistantResponse'
+    type: object
+  dto.AssistantResponse:
+    properties:
+      notes:
+        description: Notes are the notes the reply is about, for the app to display.
+        items:
+          $ref: '#/definitions/dto.NoteResponse'
+        type: array
+      reply:
+        description: Reply is the assistant's message, in the language of the command.
+        example: Ada satu catatan soal anggaran.
+        type: string
+    type: object
   dto.CreateNoteRequest:
     properties:
       content:
@@ -242,6 +274,44 @@ info:
   title: Muni API
   version: "1.0"
 paths:
+  /assistant/commands:
+    post:
+      consumes:
+      - application/json
+      description: The assistant reads the command in natural language, finds the
+        caller's notes it is about and answers in the command's language. Each command
+        takes several Gemini calls, so it can take a few seconds.
+      parameters:
+      - description: Command
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/dto.AssistantCommandRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dto.AssistantEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/response.Error'
+        "503":
+          description: Gemini unavailable
+          schema:
+            $ref: '#/definitions/response.Error'
+      security:
+      - BearerAuth: []
+      summary: Carry out a command about notes
+      tags:
+      - assistant
   /auth/login:
     post:
       consumes:

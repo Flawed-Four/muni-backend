@@ -1,0 +1,289 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/Flawed-Four/muni-backend/internal/domain"
+)
+
+const (
+	toolSearchNotes = "search_notes"
+	toolListNotes   = "list_notes"
+	toolGetNote     = "get_note"
+)
+
+const (
+	// Search and list results carry a preview; get_note carries the content
+	// up to fullNoteRunes. Both keep a step's input, and so its cost, bounded.
+	previewRunes  = 300
+	fullNoteRunes = 20000
+
+	defaultSearchResults = 5
+	maxSearchResults     = 10
+	defaultListResults   = 10
+	maxListResults       = 20
+)
+
+var assistantTools = []domain.LLMTool{
+	{
+		Name: toolSearchNotes,
+		Description: "Finds the user's notes closest in meaning to a query, best match first. " +
+			"Use it when the user describes notes by their topic or content. Content is a preview.",
+		Parameters: objectSchema(map[string]any{
+			"query": stringSchema("What the notes are about, in the user's words."),
+			"limit": integerSchema(fmt.Sprintf("Maximum number of notes, 1-%d. Default %d.", maxSearchResults, defaultSearchResults)),
+		}, "query"),
+	},
+	{
+		Name: toolListNotes,
+		Description: "Lists the user's notes, most recently updated first, with the total count. " +
+			"Use it for recent notes, all notes, or notes containing an exact word. Content is a preview.",
+		Parameters: objectSchema(map[string]any{
+			"keyword": stringSchema("Only notes whose title or content contains this text, ignoring case. Omit to list all notes."),
+			"limit":   integerSchema(fmt.Sprintf("Maximum number of notes, 1-%d. Default %d.", maxListResults, defaultListResults)),
+			"offset":  integerSchema("Number of notes to skip, for the next page. Default 0."),
+		}),
+	},
+	{
+		Name:        toolGetNote,
+		Description: "Returns one of the user's notes with its full content and its tags.",
+		Parameters: objectSchema(map[string]any{
+			"note_id": stringSchema("The note's id, as returned by another tool."),
+		}, "note_id"),
+	},
+}
+
+func objectSchema(properties map[string]any, required ...string) map[string]any {
+	schema := map[string]any{"type": "object", "properties": properties}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
+func stringSchema(description string) map[string]any {
+	return map[string]any{"type": "string", "description": description}
+}
+
+func integerSchema(description string) map[string]any {
+	return map[string]any{"type": "integer", "description": description}
+}
+
+// toolError is a failure the model can recover from, such as an unknown note
+// or a bad argument. It goes back to the model as the call's result.
+type toolError struct{ msg string }
+
+func (e *toolError) Error() string { return e.msg }
+
+func toolErrorf(format string, args ...any) error {
+	return &toolError{msg: fmt.Sprintf(format, args...)}
+}
+
+// call runs the function calls of one model step, in order.
+func (r *assistantRun) call(ctx context.Context, calls []domain.LLMFunctionCall) ([]domain.LLMFunctionResult, error) {
+	results := make([]domain.LLMFunctionResult, len(calls))
+	for i, c := range calls {
+		out, err := r.dispatch(ctx, c.Name, toolArgs(c.Args))
+		var te *toolError
+		switch {
+		case errors.As(err, &te):
+			results[i] = domain.LLMFunctionResult{CallID: c.ID, Name: c.Name, Result: map[string]string{"error": te.msg}, IsError: true}
+		case err != nil:
+			return nil, err
+		default:
+			results[i] = domain.LLMFunctionResult{CallID: c.ID, Name: c.Name, Result: out}
+		}
+	}
+	return results, nil
+}
+
+func (r *assistantRun) dispatch(ctx context.Context, name string, args toolArgs) (any, error) {
+	switch name {
+	case toolSearchNotes:
+		return r.searchNotes(ctx, args)
+	case toolListNotes:
+		return r.listNotes(ctx, args)
+	case toolGetNote:
+		return r.getNote(ctx, args)
+	}
+	return nil, toolErrorf("unknown tool %q", name)
+}
+
+func (r *assistantRun) searchNotes(ctx context.Context, args toolArgs) (any, error) {
+	query, err := args.requiredString("query")
+	if err != nil {
+		return nil, err
+	}
+	limit, err := args.optionalInt("limit", defaultSearchResults, 1, maxSearchResults)
+	if err != nil {
+		return nil, err
+	}
+
+	matches, err := r.notes.Search(ctx, r.userID, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]toolNote, len(matches))
+	for i, m := range matches {
+		r.seen[m.Note.ID] = m.Note
+		out[i] = r.toolNote(m.Note, previewRunes)
+		out[i].Score = &m.Score
+	}
+	return map[string]any{"notes": out}, nil
+}
+
+func (r *assistantRun) listNotes(ctx context.Context, args toolArgs) (any, error) {
+	keyword, _, err := args.optionalString("keyword")
+	if err != nil {
+		return nil, err
+	}
+	limit, err := args.optionalInt("limit", defaultListResults, 1, maxListResults)
+	if err != nil {
+		return nil, err
+	}
+	offset, err := args.optionalInt("offset", 0, 0, math.MaxInt32)
+	if err != nil {
+		return nil, err
+	}
+
+	notes, total, err := r.notes.List(ctx, r.userID, domain.NoteFilter{Search: keyword, Limit: limit, Offset: offset})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]toolNote, len(notes))
+	for i, n := range notes {
+		r.seen[n.ID] = n
+		out[i] = r.toolNote(n, previewRunes)
+	}
+	return map[string]any{"notes": out, "total": total}, nil
+}
+
+func (r *assistantRun) getNote(ctx context.Context, args toolArgs) (any, error) {
+	note, err := r.ownNote(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return r.toolNote(note, fullNoteRunes), nil
+}
+
+// ownNote reads the user's note named by the note_id argument.
+func (r *assistantRun) ownNote(ctx context.Context, args toolArgs) (*domain.Note, error) {
+	id, err := args.requiredString("note_id")
+	if err != nil {
+		return nil, err
+	}
+	note, err := r.notes.GetByID(ctx, r.userID, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil, toolErrorf("the user has no note with id %q", id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	r.seen[note.ID] = note
+	return note, nil
+}
+
+// toolNote is a note as the model sees it. Times are in the user's time zone,
+// like the current time in the system prompt.
+type toolNote struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Content   string    `json:"content"`
+	Truncated bool      `json:"content_truncated,omitempty"`
+	Tags      []toolTag `json:"tags"`
+	CreatedAt string    `json:"created_at"`
+	UpdatedAt string    `json:"updated_at"`
+	Score     *float32  `json:"score,omitempty"` // similarity to the query, at most 1
+}
+
+type toolTag struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+func (r *assistantRun) toolNote(n *domain.Note, maxRunes int) toolNote {
+	content, truncated := truncateRunes(n.Content, maxRunes)
+	tags := make([]toolTag, len(n.Tags))
+	for i, t := range n.Tags {
+		tags[i] = toolTag{ID: t.ID, Title: t.Title}
+	}
+	return toolNote{
+		ID:        n.ID,
+		Title:     n.Title,
+		Content:   content,
+		Truncated: truncated,
+		Tags:      tags,
+		CreatedAt: n.CreatedAt.In(r.loc).Format(time.RFC3339),
+		UpdatedAt: n.UpdatedAt.In(r.loc).Format(time.RFC3339),
+	}
+}
+
+// truncateRunes cuts s after n runes and reports whether it did.
+func truncateRunes(s string, n int) (string, bool) {
+	i := 0
+	for pos := range s {
+		if i == n {
+			return s[:pos], true
+		}
+		i++
+	}
+	return s, false
+}
+
+// toolArgs are the arguments of a function call as the model sent them. They
+// follow the tool's schema only loosely, so every value is checked again.
+type toolArgs map[string]any
+
+func (a toolArgs) requiredString(name string) (string, error) {
+	s, _, err := a.optionalString(name)
+	if err != nil {
+		return "", err
+	}
+	if s == "" {
+		return "", toolErrorf("%s is required", name)
+	}
+	return s, nil
+}
+
+// optionalString returns the value without surrounding space and whether it
+// was given.
+func (a toolArgs) optionalString(name string) (string, bool, error) {
+	v, ok := a[name]
+	if !ok || v == nil {
+		return "", false, nil
+	}
+	s, ok := v.(string)
+	if !ok {
+		return "", false, toolErrorf("%s must be a string", name)
+	}
+	return strings.TrimSpace(s), true, nil
+}
+
+// optionalInt returns def when the argument is missing and clamps it to
+// [lo, hi], so a model asking for too many results gets the most allowed.
+func (a toolArgs) optionalInt(name string, def, lo, hi int) (int, error) {
+	v, ok := a[name]
+	if !ok || v == nil {
+		return def, nil
+	}
+	var f float64
+	switch n := v.(type) {
+	case float64:
+		f = n
+	case int:
+		f = float64(n)
+	case int64:
+		f = float64(n)
+	default:
+		return 0, toolErrorf("%s must be an integer", name)
+	}
+	if f != math.Trunc(f) {
+		return 0, toolErrorf("%s must be an integer", name)
+	}
+	return int(math.Max(float64(lo), math.Min(float64(hi), f))), nil
+}

@@ -54,6 +54,8 @@ var usecaseSet = wire.NewSet(
 	usecase.NewUserUsecase,
 	usecase.NewNoteUsecase,
 	usecase.NewNoteTagUsecase,
+	ProvideAssistantOptions,
+	usecase.NewAssistantUsecase,
 )
 
 var handlerSet = wire.NewSet(
@@ -62,6 +64,7 @@ var handlerSet = wire.NewSet(
 	handler.NewUserHandler,
 	handler.NewNoteHandler,
 	handler.NewNoteTagHandler,
+	handler.NewAssistantHandler,
 )
 
 var httpSet = wire.NewSet(
