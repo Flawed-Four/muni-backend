@@ -12,13 +12,14 @@ import (
 )
 
 type Config struct {
-	App     AppConfig
-	Log     LogConfig
-	DB      DBConfig
-	Session SessionConfig
-	SMTP    SMTPConfig
-	Redis   RedisConfig
-	Gemini  GeminiConfig
+	App       AppConfig
+	Log       LogConfig
+	DB        DBConfig
+	Session   SessionConfig
+	SMTP      SMTPConfig
+	Redis     RedisConfig
+	Gemini    GeminiConfig
+	Assistant AssistantConfig
 }
 
 type AppConfig struct {
@@ -92,6 +93,27 @@ type GeminiConfig struct {
 	// EmbeddingTimeout bounds each embedding attempt. It is shorter than
 	// Timeout because embeddings are made inside requests.
 	EmbeddingTimeout time.Duration `env:"GEMINI_EMBEDDING_TIMEOUT" envDefault:"10s"`
+}
+
+// AssistantConfig bounds the assistant that turns typed or spoken commands into
+// note operations. Every command costs Gemini calls, so each limit also caps
+// what one user can spend. usecase.NewAssistantUsecase validates it.
+type AssistantConfig struct {
+	// MaxSteps is the number of model steps per command; the last one may not call tools.
+	MaxSteps int `env:"ASSISTANT_MAX_STEPS" envDefault:"8"`
+	// MaxWrites caps the notes created, tags added and changes proposed per command.
+	MaxWrites int `env:"ASSISTANT_MAX_WRITES" envDefault:"20"`
+	// Timeout bounds a whole command, all model steps and tools included.
+	Timeout time.Duration `env:"ASSISTANT_TIMEOUT" envDefault:"60s"`
+	// ConversationTTL is how long a conversation can be continued after its last
+	// command. Gemini keeps interactions for 1 day on the free tier, so it may
+	// not exceed 24h.
+	ConversationTTL time.Duration `env:"ASSISTANT_CONVERSATION_TTL" envDefault:"30m"`
+	// RateLimit is the number of commands per user per RateWindow.
+	RateLimit  int           `env:"ASSISTANT_RATE_LIMIT" envDefault:"60"`
+	RateWindow time.Duration `env:"ASSISTANT_RATE_WINDOW" envDefault:"1h"`
+	// MaxAudioBytes caps a spoken command. Vercel refuses request bodies over 4.5 MB.
+	MaxAudioBytes int64 `env:"ASSISTANT_MAX_AUDIO_BYTES" envDefault:"4194304"`
 }
 
 // DSN returns the PostgreSQL connection string. Every part is escaped, so a
