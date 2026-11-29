@@ -113,17 +113,18 @@ func TestLogsNeverContainSecrets(t *testing.T) {
 	resetDB(t)
 	logs := captureLogs(t)
 
-	register(t, "Harun", "harun@example.com", "s3cretpass")
+	reg, code := startRegistration(t, "Harun", "harun@example.com", "s3cretpass")
+	verifyRegistration(t, reg.VerificationID, code)
 	token := login(t, "harun@example.com", "s3cretpass")
 	wantStatus(t, do(t, http.MethodGet, "/api/v1/users/me?token="+token, nil, token), http.StatusOK)
 	wantStatus(t, do(t, http.MethodPost, "/api/v1/auth/login",
 		map[string]string{"email": "harun@example.com", "password": "wrongpass1"}, ""), http.StatusUnauthorized)
 
 	out := logs.String()
-	if len(logLines(t, logs)) != 4 {
-		t.Fatalf("want 4 request log lines; log:\n%s", out)
+	if len(logLines(t, logs)) != 5 {
+		t.Fatalf("want 5 request log lines; log:\n%s", out)
 	}
-	for _, secret := range []string{"s3cretpass", "wrongpass1", token} {
+	for _, secret := range []string{"s3cretpass", "wrongpass1", token, code, reg.VerificationID} {
 		if strings.Contains(out, secret) {
 			t.Fatalf("log contains secret %q:\n%s", secret, out)
 		}

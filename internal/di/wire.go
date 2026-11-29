@@ -50,6 +50,7 @@ var repoSet = wire.NewSet(
 
 var usecaseSet = wire.NewSet(
 	ProvideSessionTTL,
+	ProvideRegistrationOptions,
 	usecase.NewAuthUsecase,
 	usecase.NewUserUsecase,
 	usecase.NewNoteUsecase,

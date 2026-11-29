@@ -21,15 +21,18 @@ func NewAuthHandler(auth *usecase.AuthUsecase) *AuthHandler {
 
 // Register godoc
 //
-//	@Summary	Register a new user
-//	@Tags		auth
-//	@Accept		json
-//	@Produce	json
-//	@Param		body	body		dto.RegisterRequest	true	"Registration payload"
-//	@Success	201		{object}	dto.UserEnvelope
-//	@Failure	400		{object}	response.Error
-//	@Failure	409		{object}	response.Error
-//	@Router		/auth/register [post]
+//	@Summary		Start a sign-up and email a verification code
+//	@Description	No user exists yet: the account is created by /auth/register/verify with the returned verification_id and the 6-digit code from the email. The registration expires at expires_at.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		dto.RegisterRequest	true	"Registration payload"
+//	@Success		202		{object}	dto.VerificationEnvelope
+//	@Failure		400		{object}	response.Error
+//	@Failure		409		{object}	response.Error	"Email already registered"
+//	@Failure		429		{object}	response.Error	"Too many verification emails to this address"
+//	@Failure		503		{object}	response.Error	"The email could not be sent"
+//	@Router			/auth/register [post]
 func (h *AuthHandler) Register(c *gin.Context) {
 	var req dto.RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -37,12 +40,58 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
-	user, err := h.auth.Register(c.Request.Context(), req.Name, req.Email, req.Password)
+	reg, err := h.auth.Register(c.Request.Context(), req.Name, req.Email, req.Password)
 	if err != nil {
 		response.Fail(c, err)
 		return
 	}
-	response.OK(c, http.StatusCreated, dto.NewUserResponse(user))
+	response.OK(c, http.StatusAccepted, newVerificationResponse(reg))
+}
+
+// VerifyRegistration godoc
+//
+//	@Summary		Verify a sign-up code, create the user and log in
+//	@Description	The REGISTER_OTP_MAX_ATTEMPTS-th wrong code (5 by default) drops the registration with 429; register again then.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		dto.VerifyRegistrationRequest	true	"Verification payload"
+//	@Success		201		{object}	dto.AuthEnvelope
+//	@Failure		400		{object}	response.Error	"Invalid payload or wrong code"
+//	@Failure		404		{object}	response.Error	"Unknown, expired or used verification_id"
+//	@Failure		409		{object}	response.Error	"The email was verified by another registration"
+//	@Failure		429		{object}	response.Error	"Too many wrong codes"
+//	@Router			/auth/register/verify [post]
+func (h *AuthHandler) VerifyRegistration(c *gin.Context) {
+	var req dto.VerifyRegistrationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Abort(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	verified, err := h.auth.VerifyRegistration(c.Request.Context(), req.VerificationID, req.Code, usecase.ClientInfo{
+		UserAgent: c.Request.UserAgent(),
+		IP:        c.ClientIP(),
+	})
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, http.StatusCreated, dto.AuthResponse{
+		User:        dto.NewUserResponse(verified.User),
+		AccessToken: verified.Session.Token,
+		TokenType:   "Bearer",
+		ExpiresAt:   verified.Session.ExpiresAt,
+	})
+}
+
+func newVerificationResponse(reg *usecase.Registration) dto.VerificationResponse {
+	return dto.VerificationResponse{
+		VerificationID:    reg.ID,
+		Email:             reg.Email,
+		ExpiresAt:         reg.ExpiresAt,
+		ResendAvailableAt: reg.ResendAvailableAt,
+	}
 }
 
 // Login godoc

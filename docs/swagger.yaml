@@ -111,6 +111,23 @@ definitions:
         example: Ada satu catatan soal anggaran.
         type: string
     type: object
+  dto.AuthEnvelope:
+    properties:
+      data:
+        $ref: '#/definitions/dto.AuthResponse'
+    type: object
+  dto.AuthResponse:
+    properties:
+      access_token:
+        type: string
+      expires_at:
+        type: string
+      token_type:
+        example: Bearer
+        type: string
+      user:
+        $ref: '#/definitions/dto.UserResponse'
+    type: object
   dto.CreateNoteRequest:
     properties:
       content:
@@ -337,6 +354,37 @@ definitions:
         example: user
         type: string
     type: object
+  dto.VerificationEnvelope:
+    properties:
+      data:
+        $ref: '#/definitions/dto.VerificationResponse'
+    type: object
+  dto.VerificationResponse:
+    properties:
+      email:
+        example: harun@example.com
+        type: string
+      expires_at:
+        type: string
+      resend_available_at:
+        type: string
+      verification_id:
+        example: q3Yt0b8Rk2VbWl1cXz9aJw
+        type: string
+    type: object
+  dto.VerifyRegistrationRequest:
+    properties:
+      code:
+        example: "123456"
+        type: string
+      verification_id:
+        example: q3Yt0b8Rk2VbWl1cXz9aJw
+        maxLength: 64
+        type: string
+    required:
+    - code
+    - verification_id
+    type: object
   response.Error:
     properties:
       error:
@@ -538,6 +586,9 @@ paths:
     post:
       consumes:
       - application/json
+      description: 'No user exists yet: the account is created by /auth/register/verify
+        with the returned verification_id and the 6-digit code from the email. The
+        registration expires at expires_at.'
       parameters:
       - description: Registration payload
         in: body
@@ -548,19 +599,66 @@ paths:
       produces:
       - application/json
       responses:
-        "201":
-          description: Created
+        "202":
+          description: Accepted
           schema:
-            $ref: '#/definitions/dto.UserEnvelope'
+            $ref: '#/definitions/dto.VerificationEnvelope'
         "400":
           description: Bad Request
           schema:
             $ref: '#/definitions/response.Error'
         "409":
-          description: Conflict
+          description: Email already registered
           schema:
             $ref: '#/definitions/response.Error'
-      summary: Register a new user
+        "429":
+          description: Too many verification emails to this address
+          schema:
+            $ref: '#/definitions/response.Error'
+        "503":
+          description: The email could not be sent
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Start a sign-up and email a verification code
+      tags:
+      - auth
+  /auth/register/verify:
+    post:
+      consumes:
+      - application/json
+      description: The REGISTER_OTP_MAX_ATTEMPTS-th wrong code (5 by default) drops
+        the registration with 429; register again then.
+      parameters:
+      - description: Verification payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/dto.VerifyRegistrationRequest'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/dto.AuthEnvelope'
+        "400":
+          description: Invalid payload or wrong code
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Unknown, expired or used verification_id
+          schema:
+            $ref: '#/definitions/response.Error'
+        "409":
+          description: The email was verified by another registration
+          schema:
+            $ref: '#/definitions/response.Error'
+        "429":
+          description: Too many wrong codes
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Verify a sign-up code, create the user and log in
       tags:
       - auth
   /health:

@@ -2,8 +2,6 @@ package usecase
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,11 +25,11 @@ func conversationKey(id string) string  { return "assistant:conv:" + id }
 func conversationLock(id string) string { return "assistant:lock:" + id }
 
 func newConversationID() (string, error) {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
+	id, err := randomID()
+	if err != nil {
 		return "", fmt.Errorf("conversation id: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	return id, nil
 }
 
 // openConversation locks the user's conversation id and returns the

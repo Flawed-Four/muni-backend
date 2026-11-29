@@ -30,6 +30,17 @@ func ProvideMaxAudioBytes(cfg *config.Config) handler.MaxAudioBytes {
 	return handler.MaxAudioBytes(cfg.Assistant.MaxAudioBytes)
 }
 
+// ProvideRegistrationOptions exposes the limits of email verification at sign-up to the usecase layer.
+func ProvideRegistrationOptions(cfg *config.Config) usecase.RegistrationOptions {
+	return usecase.RegistrationOptions{
+		OTPTTL:         cfg.Registration.OTPTTL,
+		MaxAttempts:    cfg.Registration.MaxAttempts,
+		ResendCooldown: cfg.Registration.ResendCooldown,
+		MaxSends:       cfg.Registration.MaxSends,
+		SendWindow:     cfg.Registration.SendWindow,
+	}
+}
+
 // ProvideSessionTTL exposes the configured session lifetime to the usecase layer.
 func ProvideSessionTTL(cfg *config.Config) usecase.SessionTTL {
 	return usecase.SessionTTL(cfg.Session.TTL)

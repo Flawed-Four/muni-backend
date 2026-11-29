@@ -282,6 +282,7 @@ const docTemplate = `{
         },
         "/auth/register": {
             "post": {
+                "description": "No user exists yet: the account is created by /auth/register/verify with the returned verification_id and the 6-digit code from the email. The registration expires at expires_at.",
                 "consumes": [
                     "application/json"
                 ],
@@ -291,7 +292,7 @@ const docTemplate = `{
                 "tags": [
                     "auth"
                 ],
-                "summary": "Register a new user",
+                "summary": "Start a sign-up and email a verification code",
                 "parameters": [
                     {
                         "description": "Registration payload",
@@ -304,10 +305,10 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
-                    "201": {
-                        "description": "Created",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "$ref": "#/definitions/dto.UserEnvelope"
+                            "$ref": "#/definitions/dto.VerificationEnvelope"
                         }
                     },
                     "400": {
@@ -317,7 +318,77 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "Conflict",
+                        "description": "Email already registered",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "Too many verification emails to this address",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "The email could not be sent",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/register/verify": {
+            "post": {
+                "description": "The REGISTER_OTP_MAX_ATTEMPTS-th wrong code (5 by default) drops the registration with 429; register again then.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Verify a sign-up code, create the user and log in",
+                "parameters": [
+                    {
+                        "description": "Verification payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.VerifyRegistrationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AuthEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid payload or wrong code",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown, expired or used verification_id",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "The email was verified by another registration",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "Too many wrong codes",
                         "schema": {
                             "$ref": "#/definitions/response.Error"
                         }
@@ -1169,6 +1240,32 @@ const docTemplate = `{
                 }
             }
         },
+        "dto.AuthEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/dto.AuthResponse"
+                }
+            }
+        },
+        "dto.AuthResponse": {
+            "type": "object",
+            "properties": {
+                "access_token": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "token_type": {
+                    "type": "string",
+                    "example": "Bearer"
+                },
+                "user": {
+                    "$ref": "#/definitions/dto.UserResponse"
+                }
+            }
+        },
         "dto.CreateNoteRequest": {
             "type": "object",
             "required": [
@@ -1496,6 +1593,51 @@ const docTemplate = `{
                 "role": {
                     "type": "string",
                     "example": "user"
+                }
+            }
+        },
+        "dto.VerificationEnvelope": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/dto.VerificationResponse"
+                }
+            }
+        },
+        "dto.VerificationResponse": {
+            "type": "object",
+            "properties": {
+                "email": {
+                    "type": "string",
+                    "example": "harun@example.com"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "resend_available_at": {
+                    "type": "string"
+                },
+                "verification_id": {
+                    "type": "string",
+                    "example": "q3Yt0b8Rk2VbWl1cXz9aJw"
+                }
+            }
+        },
+        "dto.VerifyRegistrationRequest": {
+            "type": "object",
+            "required": [
+                "code",
+                "verification_id"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "example": "123456"
+                },
+                "verification_id": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "q3Yt0b8Rk2VbWl1cXz9aJw"
                 }
             }
         },

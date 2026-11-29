@@ -64,12 +64,38 @@ func wantStatus(t *testing.T, rec *httptest.ResponseRecorder, want int) {
 	}
 }
 
+// register signs a user up through the emailed code and returns the user.
+// Verifying logs the user in, so the user has a session afterwards.
 func register(t *testing.T, name, email, password string) dto.UserResponse {
+	t.Helper()
+	reg, code := startRegistration(t, name, email, password)
+	return verifyRegistration(t, reg.VerificationID, code).User
+}
+
+// startRegistration starts a sign-up and returns it with the code mailed for it.
+func startRegistration(t *testing.T, name, email, password string) (dto.VerificationResponse, string) {
 	t.Helper()
 	rec := do(t, http.MethodPost, "/api/v1/auth/register",
 		dto.RegisterRequest{Name: name, Email: email, Password: password}, "")
+	wantStatus(t, rec, http.StatusAccepted)
+	return data[dto.VerificationResponse](t, rec), mailedCode(t, email)
+}
+
+func verifyRegistration(t *testing.T, verificationID, code string) dto.AuthResponse {
+	t.Helper()
+	rec := do(t, http.MethodPost, "/api/v1/auth/register/verify",
+		dto.VerifyRegistrationRequest{VerificationID: verificationID, Code: code}, "")
 	wantStatus(t, rec, http.StatusCreated)
-	return data[dto.UserResponse](t, rec)
+	return data[dto.AuthResponse](t, rec)
+}
+
+// deleteSessions removes every session, e.g. the one register leaves, for
+// tests that read the only session there is.
+func deleteSessions(t *testing.T) {
+	t.Helper()
+	if _, err := testPool.Exec(context.Background(), "DELETE FROM sessions"); err != nil {
+		t.Fatalf("delete sessions: %v", err)
+	}
 }
 
 func login(t *testing.T, email, password string) string {
@@ -197,6 +223,7 @@ func TestMeRequiresValidToken(t *testing.T) {
 func TestLoginStoresOnlyTokenHash(t *testing.T) {
 	resetDB(t)
 	user := register(t, "Harun", "harun@example.com", "s3cretpass")
+	deleteSessions(t)
 	token := login(t, "harun@example.com", "s3cretpass")
 
 	var userID string
@@ -259,6 +286,7 @@ func TestExpiredSessionIsRejected(t *testing.T) {
 func TestSessionRecordsClientAndExpiry(t *testing.T) {
 	resetDB(t)
 	register(t, "Harun", "harun@example.com", "s3cretpass")
+	deleteSessions(t)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
 		bytes.NewBufferString(`{"email":"harun@example.com","password":"s3cretpass"}`))
