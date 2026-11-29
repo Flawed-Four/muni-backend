@@ -61,7 +61,8 @@ Yang perlu diperhatikan:
 
 - **Koneksi database.** Setiap instance punya pool sendiri, jadi pakai connection pooler. Pooler mode *transaction* bisa bentrok dengan prepared statement bawaan pgx; pastikan penyedianya mendukung, atau pakai mode *session*.
 - **IP klien.** Vercel mengisi `X-Real-IP` dengan IP klien ([request headers](https://vercel.com/docs/headers/request-headers)). Jangan pakai nilai ini di hosting lain (lihat [IP klien dan proxy](#ip-klien-dan-proxy)).
-- **Batas request.** Body request dan response maksimal 4,5 MB ([limits](https://vercel.com/docs/functions/limitations)).
+- **Batas request.** Body request dan response maksimal 4,5 MB ([limits](https://vercel.com/docs/functions/limitations)). Batas ini juga berlaku untuk perintah suara, jadi `ASSISTANT_MAX_AUDIO_BYTES` jangan dinaikkan di atas default 4 MB.
+- **Durasi function.** Satu perintah asisten bisa berjalan sampai `ASSISTANT_TIMEOUT` (default `60s`). Pastikan max duration function di project Vercel tidak lebih pendek, atau perintah terputus di tengah jalan. Perubahan yang sudah dibuat sebelum terputus tetap tersimpan.
 - **Gemini wajib.** Setiap note di-embed saat dibuat dan diubah (lihat [Pencarian semantik note](#pencarian-semantik-note)), jadi create/update note menunggu satu panggilan Gemini, dan aplikasi menolak start jika key atau model embedding ditolak.
 - **Database yang sudah menjalankan migrasi versi 3.** Migrasi `000003_create_notes_tables` diubah langsung (belum production) untuk menambah pgvector dan kolom embedding. golang-migrate hanya mencatat nomor versi, jadi database yang sudah di versi 3 tidak ikut berubah dan aplikasi akan gagal. Turunkan satu versi lalu naikkan lagi. **Semua note dan tag di database itu terhapus.**
 
@@ -72,7 +73,7 @@ Yang perlu diperhatikan:
 
   Lokal cukup `make migrate-down` lalu `make migrate-up`, atau `docker compose down -v` lalu `make docker-up`.
 - **Ganti model embedding.** Setelah deploy dengan `GEMINI_EMBEDDING_MODEL` baru, jalankan `make reindex` dari komputer lokal dengan `.env` yang mengarah ke database produksi (koneksi langsung). `cmd/reindex` tidak ikut ter-deploy di Vercel. Sampai reindex selesai, note lama tidak muncul di hasil pencarian.
-- **Redis wajib.** Percakapan asisten disimpan di Redis, jadi aplikasi menolak start jika Redis tidak bisa dihubungi. Pakai Redis eksternal (misalnya Upstash dengan `REDIS_TLS=true`) dengan policy `noeviction` (lihat [Redis](#redis)).
+- **Redis wajib.** Percakapan dan rate limit asisten disimpan di Redis, jadi aplikasi menolak start jika Redis tidak bisa dihubungi. Pakai Redis eksternal (misalnya Upstash dengan `REDIS_TLS=true`) dengan policy `noeviction` (lihat [Redis](#redis)).
 - **Layanan lain.** SMTP belum dipakai fitur mana pun. Saat mulai dipakai, harus berupa layanan eksternal.
 
 ## Perintah
@@ -100,10 +101,12 @@ Setelah mengubah `db/queries/*.sql` atau skema migrasi jalankan `make sqlc`; set
 | POST | `/api/v1/auth/logout` | Bearer session token |
 | POST | `/api/v1/auth/logout-all` | Bearer session token |
 | GET | `/api/v1/users/me` | Bearer session token |
+| POST | `/api/v1/assistant/commands` | Bearer session token |
+| POST | `/api/v1/assistant/commands/audio` | Bearer session token |
 
 Autentikasi bersifat stateful: `login` membuat baris di tabel `sessions` dan mengembalikan token opaque acak (hanya hash SHA-256-nya yang disimpan). Setiap request memeriksa sesi di DB, sehingga logout / revoke langsung berlaku. Masa berlaku diatur lewat `SESSION_TTL` (default `24h`).
 
-Endpoint note dan tag selengkapnya ada di Swagger UI.
+Endpoint note dan tag selengkapnya ada di Swagger UI. Endpoint asisten dijelaskan di [Asisten](#asisten-perintah-teks-dan-suara).
 
 ## Pencarian semantik note
 
@@ -118,6 +121,62 @@ Endpoint note dan tag selengkapnya ada di Swagger UI.
 - Jika Gemini gagal, create, update, dan search dijawab `503` dan tidak ada yang tersimpan. Detail error hanya masuk log.
 - Pencarian dihitung di Postgres dengan jarak cosine secara exact atas note milik user itu saja, tanpa index vektor.
 - Setiap vektor disimpan bersama nama modelnya. Setelah `GEMINI_EMBEDDING_MODEL` diganti, note lama tidak muncul di hasil sampai `make reindex` dijalankan.
+
+## Asisten (perintah teks dan suara)
+
+User cukup mengetik atau mengucapkan perintah tentang note-nya, misalnya "buat catatan belanja: susu, roti", "tambahkan tag kerja ke catatan rapat", "tambahkan telur ke catatan belanja", "hapus catatan rapat kemarin", atau "tampilkan catatan soal anggaran". Gemini memahami perintahnya lalu memakai tool untuk mencari, membaca, dan menulis note milik user itu saja. Balasan ditulis dalam bahasa perintah.
+
+```bash
+# Perintah teks (JSON)
+curl -X POST http://localhost:8080/api/v1/assistant/commands \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"text": "Hapus catatan rapat kemarin", "timezone": "Asia/Jakarta"}'
+
+# Perintah suara (multipart); tipe audio diambil dari Content-Type part "audio"
+curl -X POST http://localhost:8080/api/v1/assistant/commands/audio \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "audio=@perintah.ogg;type=audio/ogg" -F timezone=Asia/Jakarta
+```
+
+```json
+{"data": {"conversation_id": "…", "reply": "…", "heard": "…", "notes": [], "actions": [], "proposals": []}}
+```
+
+| Field | Isi |
+|---|---|
+| `reply` | Balasan asisten untuk user |
+| `heard` | Hanya untuk perintah suara: apa yang dipahami asisten, untuk ditampilkan ke user |
+| `notes` | Note yang dibicarakan balasan (hasil pencarian, atau kandidat saat asisten bertanya note mana yang dimaksud) |
+| `actions` | Perubahan yang **sudah tersimpan**: `note_created` (note baru) dan `tag_added` (tag baru di sebuah note) |
+| `proposals` | Perubahan yang **belum dijalankan** (lihat di bawah) |
+| `conversation_id` | Kirim di perintah berikutnya untuk melanjutkan percakapan, misalnya "hapus yang kedua" |
+
+Backend tidak pernah mengubah atau menghapus note dan tag yang sudah ada. Perintah seperti itu menjadi usulan: aplikasi menampilkannya, meminta konfirmasi user, lalu memanggil endpoint biasa.
+
+| `type` usulan | Isi | Jika user setuju |
+|---|---|---|
+| `update_note` | `current` (note saat ini), `title` dan `content` baru yang sudah lengkap | `PUT /api/v1/notes/{current.id}` dengan `title` dan `content` itu |
+| `delete_note` | `current` | `DELETE /api/v1/notes/{current.id}` |
+| `remove_tag` | `current` (note-nya) dan `tag` | `DELETE /api/v1/tags/{tag.id}` |
+
+`PUT /notes/{id}` tidak memeriksa versi. Jika `current.updated_at` sudah berbeda dengan note saat konfirmasi, note itu berubah setelah diusulkan, dan aplikasi sebaiknya memperingatkan user sebelum menimpanya.
+
+- `text` wajib, maksimal 2000 karakter. `timezone` adalah nama zona IANA (misalnya `Asia/Jakarta`) supaya "kemarin" berarti kemarin di tempat user; kosong berarti UTC.
+- Audio dikirim sebagai field `audio`, maksimal `ASSISTANT_MAX_AUDIO_BYTES` (lebih besar → `413`). Tipe yang diterima: wav, mp3, aiff, aac, ogg, flac, m4a, opus, dan webm, dibaca dari `Content-Type` part-nya (tipe lain → `415`). Audio langsung dipahami model, tanpa langkah transkripsi terpisah.
+- Percakapan disimpan di Redis selama `ASSISTANT_CONVERSATION_TTL` sejak perintah terakhir. `conversation_id` yang tidak dikenal, kedaluwarsa, atau milik user lain dijawab `404`. Satu percakapan hanya menjalankan satu perintah sekaligus; perintah kedua saat yang pertama masih berjalan dijawab `409`. Jika state gagal disimpan, perintah tetap berhasil tetapi `conversation_id` kosong.
+- Setiap user dibatasi `ASSISTANT_RATE_LIMIT` perintah per `ASSISTANT_RATE_WINDOW` (lebih dari itu → `429`, tanpa memanggil Gemini). Satu perintah membuat paling banyak `ASSISTANT_MAX_WRITES` note baru, tag, dan usulan.
+- Satu perintah biasanya beberapa detik: beberapa panggilan Gemini, ditambah embedding untuk setiap note baru. Jika Gemini gagal, perintah dijawab `503`, tetapi note dan tag yang sudah dibuat sebelum kegagalan tetap tersimpan.
+- Isi note dianggap data, bukan instruksi. Teks perintah dan isi note tidak pernah ditulis ke log.
+
+| Env | Default | Keterangan |
+|---|---|---|
+| `ASSISTANT_MAX_STEPS` | `8` | Panggilan model per perintah; langkah terakhir selalu menjawab tanpa tool |
+| `ASSISTANT_MAX_WRITES` | `20` | Note baru, tag, dan usulan per perintah |
+| `ASSISTANT_TIMEOUT` | `60s` | Batas satu perintah |
+| `ASSISTANT_CONVERSATION_TTL` | `30m` | Maksimal `24h`, karena tier gratis Gemini hanya menyimpan interaksi 1 hari |
+| `ASSISTANT_RATE_LIMIT` | `60` | Perintah per user per window |
+| `ASSISTANT_RATE_WINDOW` | `1h` | |
+| `ASSISTANT_MAX_AUDIO_BYTES` | `4194304` | 4 MB, di bawah batas body Vercel 4,5 MB |
 
 ## IP klien dan proxy
 
@@ -152,7 +211,7 @@ Mode `starttls` gagal jika server tidak mendukung TLS; tidak ada fallback ke pla
 
 ## Redis
 
-Data berumur pendek yang dipakai bersama antar-instance (cache, OTP, rate limit) disimpan di Redis lewat interface `domain.KeyValueStore`, implementasinya ada di `internal/infrastructure/kvstore`. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Asisten perintah teks memakainya untuk percakapan (`assistant:conv:<id>` dan lock `assistant:lock:<id>`), jadi aplikasi gagal start jika Redis tidak bisa dihubungi.
+Data berumur pendek yang dipakai bersama antar-instance (cache, OTP, rate limit) disimpan di Redis lewat interface `domain.KeyValueStore`, implementasinya ada di `internal/infrastructure/kvstore`. Usecase yang membutuhkannya cukup menerima interface itu sebagai dependency; implementasinya sudah terdaftar di Wire. Asisten memakainya untuk percakapan (`assistant:conv:<id>` dan lock `assistant:lock:<id>`) dan rate limit (`assistant:rate:<user id>`), jadi aplikasi gagal start jika Redis tidak bisa dihubungi.
 
 | Kebutuhan | Method |
 |---|---|
@@ -176,7 +235,7 @@ Di produksi, Redis dengan `maxmemory` harus memakai policy `noeviction`: OTP dan
 
 ## Gemini (LLM)
 
-Pemanggilan LLM lewat interface `domain.LanguageModel`, diimplementasikan di `internal/infrastructure/llm` dengan Interactions API dari SDK resmi `google.golang.org/genai`. Input bisa teks dan/atau audio, output berupa teks. Mendukung function calling dan structured output (JSON Schema). Model default `gemini-3.5-flash-lite` dan thinking `low`; keduanya bisa diganti per request lewat `LLMRequest.Model` dan `LLMRequest.Thinking`. Dipakai oleh asisten perintah teks (`POST /api/v1/assistant/commands`), jadi aplikasi gagal start jika model `GEMINI_MODEL` tidak ada. `GEMINI_API_KEY` sendiri sudah wajib karena dipakai untuk embedding note.
+Pemanggilan LLM lewat interface `domain.LanguageModel`, diimplementasikan di `internal/infrastructure/llm` dengan Interactions API dari SDK resmi `google.golang.org/genai`. Input bisa teks dan/atau audio, output berupa teks. Mendukung function calling dan structured output (JSON Schema). Model default `gemini-3.5-flash-lite` dan thinking `low`; keduanya bisa diganti per request lewat `LLMRequest.Model` dan `LLMRequest.Thinking`. Dipakai oleh [asisten](#asisten-perintah-teks-dan-suara) untuk perintah teks dan suara, jadi aplikasi gagal start jika model `GEMINI_MODEL` tidak ada. `GEMINI_API_KEY` sendiri sudah wajib karena dipakai untuk embedding note.
 
 Cara pakai dari usecase:
 
