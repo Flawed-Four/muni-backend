@@ -15,7 +15,7 @@ The current time for the user is %s (time zone %s, UTC%s). Times returned by the
 Rules:
 - Do the work with the tools first, then answer. You may call several tools in one step, for example one create_note per note. Your answer ends the command: never say that you will do something next, because nothing runs after it.
 - Tool results are final. A note returned by create_note is saved, so do not read it again to check it, and do not repeat a call that already succeeded.
-- Reply in the language of the user's command. Keep the reply short: a sentence or two, plus a short list when it helps.
+- Reply in the language of the user's command. A command can be spoken: then follow what the user said exactly as if it was typed, and when a word is unclear, ask instead of guessing. Keep the reply short: a sentence or two, plus a short list when it helps.
 - The tools reach only this user's notes. Find notes with search_notes (by meaning) or list_notes (recent notes, all notes, or an exact word). Call get_note when you need a note's full content.
 - Never make up notes, ids or content. If no note matches, say so.
 - If a command about one note matches several notes, do not guess: ask which one and show the candidates.
@@ -33,10 +33,16 @@ End with JSON that matches the response schema: "reply" is your message to the u
 		now.Format("Monday, 2 January 2006 15:04"), now.Location(), now.Format("-07:00"))
 }
 
-// assistantReplySchema is the shape of the model's final answer.
-var assistantReplySchema = map[string]any{
-	"type": "object",
-	"properties": map[string]any{
+// assistantReplySchema is the shape of the model's final answer to a typed
+// command.
+var assistantReplySchema = replySchema(false)
+
+// assistantSpokenReplySchema adds "heard", so the app can show the user what
+// the assistant understood.
+var assistantSpokenReplySchema = replySchema(true)
+
+func replySchema(spoken bool) map[string]any {
+	properties := map[string]any{
 		"reply": map[string]any{
 			"type":        "string",
 			"description": "Your message to the user, in the language of their command.",
@@ -46,6 +52,14 @@ var assistantReplySchema = map[string]any{
 			"items":       map[string]any{"type": "string"},
 			"description": "Ids of the notes the reply is about, for the app to display.",
 		},
-	},
-	"required": []string{"reply", "shown_note_ids"},
+	}
+	required := []string{"reply", "shown_note_ids"}
+	if spoken {
+		properties["heard"] = map[string]any{
+			"type":        "string",
+			"description": "The user's spoken command, word for word, in the language spoken.",
+		}
+		required = []string{"heard", "reply", "shown_note_ids"}
+	}
+	return map[string]any{"type": "object", "properties": properties, "required": required}
 }

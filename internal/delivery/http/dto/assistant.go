@@ -16,6 +16,8 @@ type AssistantResponse struct {
 	ConversationID string `json:"conversation_id" example:"3q2-7wAAAAAAAAAAAAAAAA"`
 	// Reply is the assistant's message, in the language of the command.
 	Reply string `json:"reply" example:"Ada satu catatan soal anggaran."`
+	// Heard is what the assistant understood of a spoken command, word for word; absent for a typed one.
+	Heard string `json:"heard,omitempty" example:"Tampilkan catatan saya soal anggaran"`
 	// Notes are the notes the reply is about, for the app to display.
 	Notes []NoteResponse `json:"notes"`
 	// Actions are the changes the command made, in order. They are already saved.
@@ -72,7 +74,14 @@ func NewAssistantResponse(r *domain.AssistantResult) AssistantResponse {
 			proposals[i].Tag = &tag
 		}
 	}
-	return AssistantResponse{ConversationID: r.ConversationID, Reply: r.Reply, Notes: notes, Actions: actions, Proposals: proposals}
+	return AssistantResponse{
+		ConversationID: r.ConversationID,
+		Reply:          r.Reply,
+		Heard:          r.Heard,
+		Notes:          notes,
+		Actions:        actions,
+		Proposals:      proposals,
+	}
 }
 
 type AssistantEnvelope struct {

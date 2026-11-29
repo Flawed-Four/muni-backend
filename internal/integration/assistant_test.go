@@ -1,9 +1,13 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +27,60 @@ const commandsPath = "/api/v1/assistant/commands"
 func command(t *testing.T, h http.Handler, token string, req dto.AssistantCommandRequest) *httptest.ResponseRecorder {
 	t.Helper()
 	return doWith(t, h, http.MethodPost, commandsPath, req, token)
+}
+
+const audioCommandsPath = "/api/v1/assistant/commands/audio"
+
+// audioForm is a spoken command as the app sends it. An empty mimeType leaves
+// out the audio part; fields are the other form fields.
+type audioForm struct {
+	audio    []byte
+	mimeType string
+	fields   map[string]string
+}
+
+func commandAudio(t *testing.T, h http.Handler, token string, form audioForm) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	for k, v := range form.fields {
+		if err := w.WriteField(k, v); err != nil {
+			t.Fatalf("write field %s: %v", k, err)
+		}
+	}
+	if form.mimeType != "" {
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", `form-data; name="audio"; filename="command"`)
+		header.Set("Content-Type", form.mimeType)
+		part, err := w.CreatePart(header)
+		if err != nil {
+			t.Fatalf("create audio part: %v", err)
+		}
+		if _, err := part.Write(form.audio); err != nil {
+			t.Fatalf("write audio part: %v", err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("close multipart body: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, audioCommandsPath, &body)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	return serve(h, req)
+}
+
+// spokenCommand is testdata/create_note.ogg: "Buat catatan baru berjudul
+// belanja dengan isi susu dan telur."
+func spokenCommand(t *testing.T) []byte {
+	t.Helper()
+	audio, err := os.ReadFile("testdata/create_note.ogg")
+	if err != nil {
+		t.Fatalf("read the spoken command: %v", err)
+	}
+	return audio
 }
 
 // runCommand sends text as a command from Jakarta and expects it to succeed.
@@ -171,6 +229,110 @@ func TestAssistantCreatesNote(t *testing.T) {
 	}
 	if ids := actionIDs(got.Actions, "note_created"); len(got.Actions) != 1 || len(ids) != 1 || ids[0] != n.ID {
 		t.Fatalf("actions = %+v, want one note_created for %s", got.Actions, n.ID)
+	}
+	if got.Heard != "" {
+		t.Fatalf("heard = %q for a typed command, want none", got.Heard)
+	}
+}
+
+func TestAssistantSpokenCommand(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	alice := register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+
+	// MIME parameters are allowed: browsers record "audio/ogg; codecs=opus".
+	rec := commandAudio(t, testHandler, token, audioForm{
+		audio:    spokenCommand(t),
+		mimeType: "audio/ogg; codecs=opus",
+		fields:   map[string]string{"timezone": "Asia/Jakarta"},
+	})
+	wantStatus(t, rec, http.StatusOK)
+	got := data[dto.AssistantResponse](t, rec)
+
+	notes := storedNotes(t)
+	if len(notes) != 1 {
+		t.Fatalf("%d notes in the database, want 1: %+v (heard %q, reply %q)", len(notes), notes, got.Heard, got.Reply)
+	}
+	n := notes[0]
+	if n.UserID != alice.ID || !containsFold(n.Title, "belanja") || !containsFold(n.Content, "susu") || !containsFold(n.Content, "telur") {
+		t.Fatalf("stored note = %+v, want Alice's shopping list (heard %q)", n, got.Heard)
+	}
+	if ids := actionIDs(got.Actions, "note_created"); len(got.Actions) != 1 || len(ids) != 1 || ids[0] != n.ID {
+		t.Fatalf("actions = %+v, want one note_created for %s", got.Actions, n.ID)
+	}
+	if !containsFold(got.Heard, "belanja") {
+		t.Fatalf("heard = %q, want the spoken command", got.Heard)
+	}
+	if got.ConversationID == "" {
+		t.Fatal("a spoken command started no conversation")
+	}
+}
+
+func TestAssistantRejectsInvalidAudio(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	audio := spokenCommand(t)
+
+	t.Run("unsupported type", func(t *testing.T) {
+		rec := commandAudio(t, testHandler, token, audioForm{audio: audio, mimeType: "video/mp4"})
+		wantStatus(t, rec, http.StatusUnsupportedMediaType)
+		if msg := errorMessage(t, rec); msg != domain.ErrUnsupportedAudio.Error() {
+			t.Fatalf("error message = %q, want %q", msg, domain.ErrUnsupportedAudio.Error())
+		}
+	})
+	t.Run("no type", func(t *testing.T) {
+		rec := commandAudio(t, testHandler, token, audioForm{audio: audio, mimeType: "application/octet-stream"})
+		wantStatus(t, rec, http.StatusUnsupportedMediaType)
+	})
+
+	tests := []struct {
+		name string
+		form audioForm
+	}{
+		{"missing audio", audioForm{fields: map[string]string{"timezone": "Asia/Jakarta"}}},
+		{"empty audio", audioForm{audio: nil, mimeType: "audio/ogg"}},
+		{"conversation id too long", audioForm{audio: audio, mimeType: "audio/ogg", fields: map[string]string{"conversation_id": strings.Repeat("a", 65)}}},
+		{"unknown timezone", audioForm{audio: audio, mimeType: "audio/ogg", fields: map[string]string{"timezone": "Mars/Olympus_Mons"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wantStatus(t, commandAudio(t, testHandler, token, tt.form), http.StatusBadRequest)
+		})
+	}
+
+	t.Run("json body", func(t *testing.T) {
+		rec := doWith(t, testHandler, http.MethodPost, audioCommandsPath, dto.AssistantCommandRequest{Text: "Tampilkan catatan"}, token)
+		wantStatus(t, rec, http.StatusBadRequest)
+	})
+	t.Run("unknown conversation", func(t *testing.T) {
+		rec := commandAudio(t, testHandler, token, audioForm{audio: audio, mimeType: "audio/ogg", fields: map[string]string{"conversation_id": "unknown"}})
+		wantStatus(t, rec, http.StatusNotFound)
+	})
+	t.Run("no token", func(t *testing.T) {
+		wantStatus(t, commandAudio(t, testHandler, "", audioForm{audio: audio, mimeType: "audio/ogg"}), http.StatusUnauthorized)
+	})
+
+	// Neither a file over the limit nor a body far over it reaches Gemini: the
+	// outage proxy would answer 503.
+	baseURL, refused := geminiOutage(t, isInteractionsCall)
+	h := newTestHandler(t, func(c *config.Config) {
+		c.Gemini.BaseURL = baseURL
+		c.Assistant.MaxAudioBytes = 1000
+	})
+	for name, size := range map[string]int{"file over the limit": 1001, "body over the limit": 1 << 20} {
+		t.Run(name, func(t *testing.T) {
+			rec := commandAudio(t, h, token, audioForm{audio: bytes.Repeat([]byte{1}, size), mimeType: "audio/ogg"})
+			wantStatus(t, rec, http.StatusRequestEntityTooLarge)
+		})
+	}
+	if refused.Load() != 0 {
+		t.Fatalf("%d requests reached the Interactions API", refused.Load())
+	}
+	if notes := storedNotes(t); len(notes) != 0 {
+		t.Fatalf("invalid audio stored notes: %+v", notes)
 	}
 }
 

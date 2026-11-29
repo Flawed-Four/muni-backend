@@ -75,6 +75,9 @@ func NewAssistantUsecase(llm domain.LanguageModel, kv domain.KeyValueStore, note
 // sees the earlier commands and answers; only one command of a conversation
 // runs at a time.
 func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand) (*domain.AssistantResult, error) {
+	if (cmd.Text == "") == (cmd.Audio == nil) {
+		return nil, errors.New("assistant command needs either text or audio")
+	}
 	ctx, cancel := context.WithTimeout(ctx, u.opts.Timeout)
 	defer cancel()
 
@@ -112,12 +115,17 @@ func (u *AssistantUsecase) Run(ctx context.Context, cmd domain.AssistantCommand)
 	}
 
 	system := assistantSystemPrompt(time.Now().In(loc))
-	req := domain.LLMRequest{PreviousID: previousID, Input: []domain.LLMPart{{Text: cmd.Text}}}
+	schema := assistantReplySchema
+	input := domain.LLMPart{Text: cmd.Text}
+	if cmd.Audio != nil {
+		schema, input = assistantSpokenReplySchema, domain.LLMPart{Audio: cmd.Audio}
+	}
+	req := domain.LLMRequest{PreviousID: previousID, Input: []domain.LLMPart{input}}
 	for step := 1; ; step++ {
 		// System, Tools and ResponseSchema are not inherited from the previous step.
 		req.System = system
 		req.Tools = assistantTools
-		req.ResponseSchema = assistantReplySchema
+		req.ResponseSchema = schema
 		last := step == u.opts.MaxSteps
 		if last {
 			req.ToolChoice = domain.ToolChoiceNone
@@ -192,6 +200,7 @@ func (r *assistantRun) remember(note *domain.Note) *domain.Note {
 func (r *assistantRun) finish(ctx context.Context, text string) (*domain.AssistantResult, error) {
 	var reply struct {
 		Reply        string   `json:"reply"`
+		Heard        string   `json:"heard"`
 		ShownNoteIDs []string `json:"shown_note_ids"`
 	}
 	if err := json.Unmarshal([]byte(text), &reply); err != nil {
@@ -204,7 +213,13 @@ func (r *assistantRun) finish(ctx context.Context, text string) (*domain.Assista
 	if err != nil {
 		return nil, err
 	}
-	return &domain.AssistantResult{Reply: strings.TrimSpace(reply.Reply), Shown: shown, Actions: r.actions, Proposals: r.proposals}, nil
+	return &domain.AssistantResult{
+		Reply:     strings.TrimSpace(reply.Reply),
+		Heard:     strings.TrimSpace(reply.Heard),
+		Shown:     shown,
+		Actions:   r.actions,
+		Proposals: r.proposals,
+	}, nil
 }
 
 // shownNotes returns the user's notes with the given IDs, in order and without

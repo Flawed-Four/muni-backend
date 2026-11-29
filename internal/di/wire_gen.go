@@ -93,7 +93,15 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	assistantHandler := handler.NewAssistantHandler(assistantUsecase)
+	maxAudioBytes := ProvideMaxAudioBytes(cfg)
+	assistantHandler, err := handler.NewAssistantHandler(assistantUsecase, maxAudioBytes)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	engine, err := http.NewRouter(cfg, authUsecase, healthHandler, authHandler, userHandler, noteHandler, noteTagHandler, assistantHandler)
 	if err != nil {
 		cleanup4()
@@ -124,6 +132,6 @@ var usecaseSet = wire.NewSet(
 	ProvideSessionTTL, usecase.NewAuthUsecase, usecase.NewUserUsecase, usecase.NewNoteUsecase, usecase.NewNoteTagUsecase, ProvideAssistantOptions, usecase.NewAssistantUsecase,
 )
 
-var handlerSet = wire.NewSet(handler.NewHealthHandler, handler.NewAuthHandler, handler.NewUserHandler, handler.NewNoteHandler, handler.NewNoteTagHandler, handler.NewAssistantHandler)
+var handlerSet = wire.NewSet(handler.NewHealthHandler, handler.NewAuthHandler, handler.NewUserHandler, handler.NewNoteHandler, handler.NewNoteTagHandler, ProvideMaxAudioBytes, handler.NewAssistantHandler)
 
 var httpSet = wire.NewSet(http.NewRouter, http.NewServer)

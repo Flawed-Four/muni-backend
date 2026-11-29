@@ -64,6 +64,7 @@ var handlerSet = wire.NewSet(
 	handler.NewUserHandler,
 	handler.NewNoteHandler,
 	handler.NewNoteTagHandler,
+	ProvideMaxAudioBytes,
 	handler.NewAssistantHandler,
 )
 

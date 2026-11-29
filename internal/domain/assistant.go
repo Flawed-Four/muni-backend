@@ -9,7 +9,9 @@ type AssistantCommand struct {
 	// ConversationID continues an earlier conversation of the same user;
 	// empty starts a new one.
 	ConversationID string
-	Text           string
+	// Text is a typed command; Audio a spoken one. Exactly one is set.
+	Text  string
+	Audio *LLMAudio
 	// Location is the user's time zone, so that "yesterday" means their
 	// yesterday. nil means UTC.
 	Location *time.Location
@@ -22,6 +24,9 @@ type AssistantResult struct {
 	ConversationID string
 	// Reply is the assistant's message to the user, in the user's language.
 	Reply string
+	// Heard is what the assistant understood of a spoken command, word for
+	// word; empty for a typed one.
+	Heard string
 	// Shown are the notes the reply is about, with their tags: the matches of a
 	// lookup, or the candidates when the assistant asks which note was meant.
 	Shown []*Note

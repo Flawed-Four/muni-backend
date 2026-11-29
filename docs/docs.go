@@ -90,6 +90,103 @@ const docTemplate = `{
                 }
             }
         },
+        "/assistant/commands/audio": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Like POST /assistant/commands, with the command recorded as audio (at most ASSISTANT_MAX_AUDIO_BYTES; wav, mp3, aiff, aac, ogg, flac, m4a, opus or webm, named by the file part's Content-Type). The response adds \"heard\", what the assistant understood, so the app can show it.",
+                "consumes": [
+                    "multipart/form-data"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "assistant"
+                ],
+                "summary": "Carry out a spoken command about notes",
+                "parameters": [
+                    {
+                        "type": "file",
+                        "description": "The spoken command",
+                        "name": "audio",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Continues an earlier conversation",
+                        "name": "conversation_id",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "IANA time zone, e.g. Asia/Jakarta; empty means UTC",
+                        "name": "timezone",
+                        "in": "formData"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.AssistantEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown, expired or another user's conversation",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "409": {
+                        "description": "Another command of the conversation is still running",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "413": {
+                        "description": "Audio larger than ASSISTANT_MAX_AUDIO_BYTES",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "415": {
+                        "description": "Missing or unsupported audio type",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "More than ASSISTANT_RATE_LIMIT commands in ASSISTANT_RATE_WINDOW",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "Gemini unavailable. Changes the command made before the failure stay saved.",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/login": {
             "post": {
                 "consumes": [
@@ -1045,6 +1142,11 @@ const docTemplate = `{
                     "description": "ConversationID goes with the next command to continue this conversation. It expires after\nASSISTANT_CONVERSATION_TTL, and is empty when the conversation could not be saved.",
                     "type": "string",
                     "example": "3q2-7wAAAAAAAAAAAAAAAA"
+                },
+                "heard": {
+                    "description": "Heard is what the assistant understood of a spoken command, word for word; absent for a typed one.",
+                    "type": "string",
+                    "example": "Tampilkan catatan saya soal anggaran"
                 },
                 "notes": {
                     "description": "Notes are the notes the reply is about, for the app to display.",

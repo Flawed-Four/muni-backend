@@ -67,6 +67,7 @@ func NewRouter(
 		protected.DELETE("/tags/:id", noteTag.Delete)
 		// Assistant
 		protected.POST("/assistant/commands", assistant.Command)
+		protected.POST("/assistant/commands/audio", assistant.CommandAudio)
 	}
 
 	return r, nil

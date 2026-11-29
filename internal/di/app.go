@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/Flawed-Four/muni-backend/internal/config"
+	"github.com/Flawed-Four/muni-backend/internal/delivery/http/handler"
 	"github.com/Flawed-Four/muni-backend/internal/usecase"
 )
 
@@ -22,6 +23,11 @@ func ProvideAssistantOptions(cfg *config.Config) usecase.AssistantOptions {
 		RateLimit:       cfg.Assistant.RateLimit,
 		RateWindow:      cfg.Assistant.RateWindow,
 	}
+}
+
+// ProvideMaxAudioBytes exposes the size limit of a spoken command to the delivery layer.
+func ProvideMaxAudioBytes(cfg *config.Config) handler.MaxAudioBytes {
+	return handler.MaxAudioBytes(cfg.Assistant.MaxAudioBytes)
 }
 
 // ProvideSessionTTL exposes the configured session lifetime to the usecase layer.
