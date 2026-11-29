@@ -15,6 +15,10 @@ type AssistantResponse struct {
 	Notes []NoteResponse `json:"notes"`
 	// Actions are the changes the command made, in order. They are already saved.
 	Actions []AssistantActionResponse `json:"actions"`
+	// Proposals are changes nothing has made yet, at most one per note. Show each to the user and, once confirmed,
+	// send it: update_note with PUT /notes/{current.id} and the title and content given here, delete_note with
+	// DELETE /notes/{current.id}.
+	Proposals []AssistantProposalResponse `json:"proposals"`
 }
 
 type AssistantActionResponse struct {
@@ -23,6 +27,15 @@ type AssistantActionResponse struct {
 	Note NoteResponse `json:"note"`
 	// Tag is the tag added; only for tag_added.
 	Tag *NoteTagResponse `json:"tag,omitempty"`
+}
+
+type AssistantProposalResponse struct {
+	Type string `json:"type" enums:"update_note,delete_note" example:"update_note"`
+	// Current is the note as it was when proposed. If its updated_at no longer matches, the note was edited since.
+	Current NoteResponse `json:"current"`
+	// Title and Content are the whole note after an update_note, ready for PUT /notes/{id}; empty otherwise.
+	Title   string `json:"title,omitempty" example:"Belanja"`
+	Content string `json:"content,omitempty" example:"susu, roti\ntelur"`
 }
 
 func NewAssistantResponse(r *domain.AssistantResult) AssistantResponse {
@@ -38,7 +51,16 @@ func NewAssistantResponse(r *domain.AssistantResult) AssistantResponse {
 			actions[i].Tag = &tag
 		}
 	}
-	return AssistantResponse{Reply: r.Reply, Notes: notes, Actions: actions}
+	proposals := make([]AssistantProposalResponse, len(r.Proposals))
+	for i, p := range r.Proposals {
+		proposals[i] = AssistantProposalResponse{
+			Type:    string(p.Type),
+			Current: NewNoteResponse(p.Note),
+			Title:   p.NewTitle,
+			Content: p.NewContent,
+		}
+	}
+	return AssistantResponse{Reply: r.Reply, Notes: notes, Actions: actions, Proposals: proposals}
 }
 
 type AssistantEnvelope struct {

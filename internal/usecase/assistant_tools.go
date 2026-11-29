@@ -18,7 +18,13 @@ const (
 	toolGetNote     = "get_note"
 	toolCreateNote  = "create_note"
 	toolAddTag      = "add_tag"
+
+	toolProposeUpdateNote = "propose_update_note"
+	toolProposeDeleteNote = "propose_delete_note"
 )
+
+// proposedStatus tells the model that a proposal changed nothing.
+const proposedStatus = "proposed only: nothing has changed; the app asks the user to confirm it"
 
 const (
 	// Search and list results carry a preview; get_note carries the content
@@ -80,6 +86,25 @@ var assistantTools = []domain.LLMTool{
 			"tag":     stringSchema(fmt.Sprintf("The tag, at most %d characters.", maxTitleRunes)),
 		}, "note_id", "tag"),
 	},
+	{
+		Name: toolProposeUpdateNote,
+		Description: "Proposes a change to one of the user's notes. Nothing is saved: the app shows the proposal and the user confirms it. " +
+			"Give new_title, and either append_text or new_content. A later proposal for the same note builds on this one and replaces it.",
+		Parameters: objectSchema(map[string]any{
+			"note_id":     stringSchema("The note's id, as returned by another tool."),
+			"new_title":   stringSchema(fmt.Sprintf("The new title, at most %d characters. Omit to keep the title.", maxTitleRunes)),
+			"append_text": stringSchema("Text to add at the end of the content, on a new line. Use it to add to a note."),
+			"new_content": stringSchema("The whole new content, replacing the old one. Use it only to rewrite or remove parts of the content."),
+		}, "note_id"),
+	},
+	{
+		Name: toolProposeDeleteNote,
+		Description: "Proposes deleting one of the user's notes, with its tags. Nothing is deleted: the app shows the proposal and the user confirms it. " +
+			"Call it once per note.",
+		Parameters: objectSchema(map[string]any{
+			"note_id": stringSchema("The note's id, as returned by another tool."),
+		}, "note_id"),
+	},
 }
 
 func objectSchema(properties map[string]any, required ...string) map[string]any {
@@ -138,6 +163,10 @@ func (r *assistantRun) dispatch(ctx context.Context, name string, args toolArgs)
 		return r.createNote(ctx, args)
 	case toolAddTag:
 		return r.addTag(ctx, args)
+	case toolProposeUpdateNote:
+		return r.proposeUpdateNote(ctx, args)
+	case toolProposeDeleteNote:
+		return r.proposeDeleteNote(ctx, args)
 	}
 	return nil, toolErrorf("unknown tool %q", name)
 }
@@ -278,11 +307,114 @@ func (r *assistantRun) addTag(ctx context.Context, args toolArgs) (any, error) {
 	return map[string]any{"note_id": tag.NoteID, "tag": toolTag{ID: tag.ID, Title: tag.Title}}, nil
 }
 
-// write takes one change out of the command's budget of maxWrites, which
-// bounds what a command, or a note's content read as instructions, can do.
+func (r *assistantRun) proposeUpdateNote(ctx context.Context, args toolArgs) (any, error) {
+	newTitle, hasTitle, err := args.optionalString("new_title")
+	if err != nil {
+		return nil, err
+	}
+	appendText, hasAppend, err := args.optionalString("append_text")
+	if err != nil {
+		return nil, err
+	}
+	newContent, hasContent, err := args.optionalString("new_content")
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case hasAppend && hasContent:
+		return nil, toolErrorf("give append_text or new_content, not both")
+	case !hasTitle && !hasAppend && !hasContent:
+		return nil, toolErrorf("give new_title, append_text or new_content")
+	case hasTitle && newTitle == "":
+		return nil, toolErrorf("new_title must not be empty")
+	case hasTitle && utf8.RuneCountInString(newTitle) > maxTitleRunes:
+		return nil, toolErrorf("new_title must be at most %d characters", maxTitleRunes)
+	case hasAppend && appendText == "":
+		return nil, toolErrorf("append_text must not be empty")
+	case hasContent && newContent == "":
+		return nil, toolErrorf("new_content must not be empty; propose_delete_note deletes a note")
+	}
+	note, err := r.ownNote(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+
+	// An earlier update proposal for the note is the base, so two appends add up.
+	title, content := note.Title, note.Content
+	if i := r.proposalFor(note.ID); i >= 0 && r.proposals[i].Type == domain.AssistantProposeUpdateNote {
+		title, content = r.proposals[i].NewTitle, r.proposals[i].NewContent
+	}
+	if hasTitle {
+		title = newTitle
+	}
+	switch {
+	case hasContent:
+		content = newContent
+	case hasAppend && strings.TrimSpace(content) == "":
+		content = appendText
+	case hasAppend:
+		content = strings.TrimRight(content, "\n") + "\n" + appendText
+	}
+	if title == note.Title && content == note.Content {
+		return nil, toolErrorf("the proposal would not change the note")
+	}
+
+	if err := r.propose(domain.AssistantProposal{
+		Type: domain.AssistantProposeUpdateNote, Note: note, NewTitle: title, NewContent: content,
+	}); err != nil {
+		return nil, err
+	}
+	truncated, cut := truncateRunes(content, fullNoteRunes)
+	return map[string]any{
+		"status":            proposedStatus,
+		"note_id":           note.ID,
+		"new_title":         title,
+		"new_content":       truncated,
+		"content_truncated": cut,
+	}, nil
+}
+
+func (r *assistantRun) proposeDeleteNote(ctx context.Context, args toolArgs) (any, error) {
+	note, err := r.ownNote(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.propose(domain.AssistantProposal{Type: domain.AssistantProposeDeleteNote, Note: note}); err != nil {
+		return nil, err
+	}
+	return map[string]any{"status": proposedStatus, "note_id": note.ID, "title": note.Title}, nil
+}
+
+// proposalFor returns the index of the proposal for a note, or -1.
+func (r *assistantRun) proposalFor(noteID string) int {
+	for i, p := range r.proposals {
+		if p.Note.ID == noteID {
+			return i
+		}
+	}
+	return -1
+}
+
+// propose keeps one proposal per note: a later one replaces the earlier and
+// costs nothing more.
+func (r *assistantRun) propose(p domain.AssistantProposal) error {
+	if i := r.proposalFor(p.Note.ID); i >= 0 {
+		r.proposals[i] = p
+		return nil
+	}
+	if err := r.write(); err != nil {
+		return err
+	}
+	r.proposals = append(r.proposals, p)
+	return nil
+}
+
+// write takes one change or proposal out of the command's budget of
+// maxWrites, which bounds what a command, or a note's content read as
+// instructions, can do.
 func (r *assistantRun) write() error {
-	if len(r.actions) >= r.maxWrites {
-		return toolErrorf("this command may make at most %d changes; tell the user which changes were not made", r.maxWrites)
+	if len(r.actions)+len(r.proposals) >= r.maxWrites {
+		return toolErrorf("this command may make at most %d changes and proposals; tell the user which were not made", r.maxWrites)
 	}
 	return nil
 }

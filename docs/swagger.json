@@ -15,7 +15,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved; at most ASSISTANT_MAX_WRITES per command. Each command takes several Gemini calls, so it can take a few seconds.",
+                "description": "The assistant reads the command in natural language, finds the caller's notes it is about, creates notes and adds tags when asked, and answers in the command's language. The changes in \"actions\" are already saved. Changes to and deletions of existing notes are only returned in \"proposals\": the app asks the user to confirm each and then calls PUT or DELETE /notes/{id}. At most ASSISTANT_MAX_WRITES actions and proposals per command. Each command takes several Gemini calls, so it can take a few seconds.",
                 "consumes": [
                     "application/json"
                 ],
@@ -961,6 +961,36 @@
                 }
             }
         },
+        "dto.AssistantProposalResponse": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string",
+                    "example": "susu, roti\ntelur"
+                },
+                "current": {
+                    "description": "Current is the note as it was when proposed. If its updated_at no longer matches, the note was edited since.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/dto.NoteResponse"
+                        }
+                    ]
+                },
+                "title": {
+                    "description": "Title and Content are the whole note after an update_note, ready for PUT /notes/{id}; empty otherwise.",
+                    "type": "string",
+                    "example": "Belanja"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "update_note",
+                        "delete_note"
+                    ],
+                    "example": "update_note"
+                }
+            }
+        },
         "dto.AssistantResponse": {
             "type": "object",
             "properties": {
@@ -976,6 +1006,13 @@
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/dto.NoteResponse"
+                    }
+                },
+                "proposals": {
+                    "description": "Proposals are changes nothing has made yet, at most one per note. Show each to the user and, once confirmed,\nsend it: update_note with PUT /notes/{current.id} and the title and content given here, delete_note with\nDELETE /notes/{current.id}.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/dto.AssistantProposalResponse"
                     }
                 },
                 "reply": {

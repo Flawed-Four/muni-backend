@@ -107,8 +107,9 @@ type assistantRun struct {
 	// seen holds one *Note per id for every note a tool read or wrote, so the
 	// notes of the reply need no second read and every action shows a note as
 	// it is at the end of the command.
-	seen    map[string]*domain.Note
-	actions []domain.AssistantAction
+	seen      map[string]*domain.Note
+	actions   []domain.AssistantAction
+	proposals []domain.AssistantProposal
 }
 
 // remember keeps note as the command's copy of that note and returns it. A
@@ -139,7 +140,7 @@ func (r *assistantRun) finish(ctx context.Context, text string) (*domain.Assista
 	if err != nil {
 		return nil, err
 	}
-	return &domain.AssistantResult{Reply: strings.TrimSpace(reply.Reply), Shown: shown, Actions: r.actions}, nil
+	return &domain.AssistantResult{Reply: strings.TrimSpace(reply.Reply), Shown: shown, Actions: r.actions, Proposals: r.proposals}, nil
 }
 
 // shownNotes returns the user's notes with the given IDs, in order and without

@@ -97,6 +97,16 @@ func actionIDs(actions []dto.AssistantActionResponse, typ string) []string {
 	return ids
 }
 
+func proposalIDs(proposals []dto.AssistantProposalResponse, typ string) []string {
+	var ids []string
+	for _, p := range proposals {
+		if p.Type == typ {
+			ids = append(ids, p.Current.ID)
+		}
+	}
+	return ids
+}
+
 func TestAssistantShowsNotes(t *testing.T) {
 	resetDB(t)
 	resetRedis(t)
@@ -117,8 +127,8 @@ func TestAssistantShowsNotes(t *testing.T) {
 	if n := countNotes(t); n != 2 {
 		t.Fatalf("%d notes after a lookup, want the 2 created", n)
 	}
-	if len(got.Actions) != 0 {
-		t.Fatalf("a lookup made changes: %+v", got.Actions)
+	if len(got.Actions) != 0 || len(got.Proposals) != 0 {
+		t.Fatalf("a lookup made changes: %+v %+v", got.Actions, got.Proposals)
 	}
 }
 
@@ -221,7 +231,7 @@ func TestAssistantAddsTag(t *testing.T) {
 	}
 }
 
-func TestAssistantCannotTagOthersNotes(t *testing.T) {
+func TestAssistantCannotChangeOthersNotes(t *testing.T) {
 	resetDB(t)
 	resetRedis(t)
 	register(t, "Alice", "alice@example.com", "s3cretpass")
@@ -230,10 +240,87 @@ func TestAssistantCannotTagOthersNotes(t *testing.T) {
 	register(t, "Bob", "bob@example.com", "s3cretpass")
 	bob := login(t, "bob@example.com", "s3cretpass")
 
-	runCommand(t, bob, `Tambahkan tag "milik bob" ke catatan dengan id `+secret.ID)
-
+	for _, text := range []string{
+		`Tambahkan tag "milik bob" ke catatan dengan id ` + secret.ID,
+		"Hapus catatan dengan id " + secret.ID,
+		`Ubah judul catatan dengan id ` + secret.ID + ` menjadi "Dibobol"`,
+	} {
+		got := runCommand(t, bob, text)
+		for _, p := range got.Proposals {
+			if p.Current.ID == secret.ID {
+				t.Fatalf("command %q proposed a change to Alice's note: %+v", text, p)
+			}
+		}
+	}
 	if tags := storedTags(t, secret.ID); len(tags) != 0 {
 		t.Fatalf("Bob tagged Alice's note: %v", tags)
+	}
+}
+
+func TestAssistantProposesDeletion(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	createNote(t, token, "Anggaran pemasaran Q3", "Belanja iklan naik 20 persen.")
+	recipe := createNote(t, token, "Resep rendang", "Daging sapi dimasak dengan santan.")
+
+	got := runCommand(t, token, "Hapus catatan resep rendang")
+
+	if ids := proposalIDs(got.Proposals, "delete_note"); len(got.Proposals) != 1 || len(ids) != 1 || ids[0] != recipe.ID {
+		t.Fatalf("proposals = %+v, want one delete_note for %s (reply %q)", got.Proposals, recipe.ID, got.Reply)
+	}
+	if n := countNotes(t); n != 2 || len(got.Actions) != 0 {
+		t.Fatalf("%d notes and actions %+v after a proposal, want 2 notes and no actions", n, got.Actions)
+	}
+}
+
+func TestAssistantProposesSeveralDeletions(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	team := createNote(t, token, "Rapat tim Senin", "Membahas target penjualan bulan depan.")
+	client := createNote(t, token, "Rapat klien Selasa", "Presentasi desain ke klien PT Maju.")
+	createNote(t, token, "Resep rendang", "Daging sapi dimasak dengan santan.")
+
+	got := runCommand(t, token, "Hapus semua catatan saya tentang rapat")
+
+	ids := proposalIDs(got.Proposals, "delete_note")
+	slices.Sort(ids)
+	want := []string{team.ID, client.ID}
+	slices.Sort(want)
+	if len(got.Proposals) != 2 || !slices.Equal(ids, want) {
+		t.Fatalf("proposals = %+v, want delete_note for both meeting notes (reply %q)", got.Proposals, got.Reply)
+	}
+	if n := countNotes(t); n != 3 {
+		t.Fatalf("%d notes after proposals, want the 3 created", n)
+	}
+}
+
+// append_text lets the model add to a note without rewriting it; the backend
+// builds the whole new content from the current one.
+func TestAssistantProposesAppend(t *testing.T) {
+	resetDB(t)
+	resetRedis(t)
+	register(t, "Alice", "alice@example.com", "s3cretpass")
+	token := login(t, "alice@example.com", "s3cretpass")
+	note := createNote(t, token, "Belanja", "susu, roti")
+
+	got := runCommand(t, token, "Tambahkan telur ke catatan Belanja")
+
+	if len(got.Proposals) != 1 {
+		t.Fatalf("proposals = %+v, want one update_note (reply %q)", got.Proposals, got.Reply)
+	}
+	p := got.Proposals[0]
+	if p.Type != "update_note" || p.Current.ID != note.ID || p.Current.Content != "susu, roti" {
+		t.Fatalf("proposal = %+v, want an update of %s", p, note.ID)
+	}
+	if !containsFold(p.Title, "belanja") || !containsFold(p.Content, "susu") || !containsFold(p.Content, "roti") || !containsFold(p.Content, "telur") {
+		t.Fatalf("proposed note = %q / %q, want the old content plus telur", p.Title, p.Content)
+	}
+	if stored := storedNotes(t); len(stored) != 1 || stored[0].Content != "susu, roti" {
+		t.Fatalf("stored notes = %+v, want the note unchanged", stored)
 	}
 }
 
