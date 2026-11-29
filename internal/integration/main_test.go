@@ -217,6 +217,20 @@ func stalledServer(t *testing.T) *net.TCPAddr {
 	return ln.Addr().(*net.TCPAddr)
 }
 
+// closedPort returns a local port that nothing listens on, so a dial to it is refused at once.
+func closedPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
+	return port
+}
+
 // resetDB empties all tables so every test starts from a clean state.
 // user_roles is deliberately not truncated: it holds rows seeded by the migrations.
 func resetDB(t *testing.T) {

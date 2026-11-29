@@ -22,4 +22,6 @@ var (
 	ErrConversationBusy = errors.New("conversation is busy with another command")
 	// ErrRateLimited means the user sent more assistant commands than the limit allows for now.
 	ErrRateLimited = errors.New("too many commands, try again later")
+	// ErrEmailUnavailable means the mail server failed or could not be reached.
+	ErrEmailUnavailable = errors.New("email service unavailable")
 )

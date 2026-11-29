@@ -189,6 +189,28 @@ func TestSMTPSender_CanceledContext(t *testing.T) {
 	}
 }
 
+// A server that cannot be reached is a provider failure, which the delivery
+// layer answers with 503; an invalid message is not.
+func TestSMTPSender_UnreachableServerIsEmailUnavailable(t *testing.T) {
+	cfg := *testCfg
+	cfg.SMTP.Host = "127.0.0.1"
+	cfg.SMTP.Port = closedPort(t)
+	sender, err := email.NewSMTPSender(&cfg)
+	if err != nil {
+		t.Fatalf("NewSMTPSender: %v", err)
+	}
+
+	err = sender.Send(context.Background(), domain.Email{To: "user@example.com", Subject: "Halo", Text: "Isi pesan"})
+	if !errors.Is(err, domain.ErrEmailUnavailable) {
+		t.Fatalf("Send error = %v, want domain.ErrEmailUnavailable", err)
+	}
+
+	err = sender.Send(context.Background(), domain.Email{To: "user@example.com", Subject: "Halo"})
+	if err == nil || errors.Is(err, domain.ErrEmailUnavailable) {
+		t.Fatalf("Send of an invalid message: error = %v, want a non-sentinel error", err)
+	}
+}
+
 // Mailpit offers no STARTTLS here, so a sender that demands it must refuse to
 // fall back to plaintext.
 func TestSMTPSender_STARTTLSDoesNotFallBackToPlaintext(t *testing.T) {

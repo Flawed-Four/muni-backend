@@ -63,7 +63,9 @@ func NewSMTPSender(cfg *config.Config) (*SMTPSender, error) {
 	return &SMTPSender{client: client, fromName: c.FromName, fromAddress: c.FromAddress}, nil
 }
 
-// Send delivers e, returning once the server has accepted it.
+// Send delivers e, returning once the server has accepted it. A failure to
+// reach the server or to have it accept the message wraps
+// domain.ErrEmailUnavailable; an invalid message does not.
 func (s *SMTPSender) Send(ctx context.Context, e domain.Email) error {
 	if e.Text == "" {
 		return errors.New("send email: text body is required")
@@ -88,7 +90,7 @@ func (s *SMTPSender) Send(ctx context.Context, e domain.Email) error {
 	}
 
 	if err := s.client.DialAndSendWithContext(ctx, msg); err != nil {
-		return fmt.Errorf("send email: %w", err)
+		return fmt.Errorf("send email: %w: %w", domain.ErrEmailUnavailable, err)
 	}
 	return nil
 }

@@ -56,6 +56,9 @@ func Fail(c *gin.Context, err error) {
 	case errors.Is(err, domain.ErrLanguageModelUnavailable):
 		_ = c.Error(err)
 		Abort(c, http.StatusServiceUnavailable, domain.ErrLanguageModelUnavailable.Error())
+	case errors.Is(err, domain.ErrEmailUnavailable):
+		_ = c.Error(err)
+		Abort(c, http.StatusServiceUnavailable, domain.ErrEmailUnavailable.Error())
 	default:
 		_ = c.Error(err)
 		Abort(c, http.StatusInternalServerError, "internal server error")
