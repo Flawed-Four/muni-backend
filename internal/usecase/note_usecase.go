@@ -69,27 +69,62 @@ func (u *NoteUsecase) List(ctx context.Context, userID string, filter domain.Not
 	if err != nil {
 		return nil, 0, err
 	}
+	if err := u.attachTags(ctx, notes); err != nil {
+		return nil, 0, err
+	}
+	return notes, total, nil
+}
 
-	if len(notes) > 0 {
-		noteIDs := make([]string, len(notes))
-		for i, n := range notes {
-			noteIDs[i] = n.ID
-		}
-
-		tagsMap, err := u.tags.ListByNoteIDs(ctx, noteIDs)
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, n := range notes {
-			if tags, ok := tagsMap[n.ID]; ok {
-				n.Tags = tags
-			} else {
-				n.Tags = []*domain.NoteTag{}
-			}
-		}
+// Search returns the user's notes closest in meaning to query, best first,
+// with their tags. Notes embedded by another model are left out until they
+// are reindexed.
+func (u *NoteUsecase) Search(ctx context.Context, userID, query string, limit int) ([]*domain.NoteMatch, error) {
+	vector, err := u.embedder.EmbedQuery(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := u.notes.Search(ctx, domain.NoteSearch{
+		UserID:    userID,
+		Embedding: vector,
+		Model:     u.embedder.Model(),
+		Limit:     limit,
+	})
+	if err != nil {
+		return nil, err
 	}
 
-	return notes, total, nil
+	notes := make([]*domain.Note, len(matches))
+	for i, m := range matches {
+		notes[i] = m.Note
+	}
+	if err := u.attachTags(ctx, notes); err != nil {
+		return nil, err
+	}
+	return matches, nil
+}
+
+// attachTags sets Tags on every note, to an empty slice when it has none.
+func (u *NoteUsecase) attachTags(ctx context.Context, notes []*domain.Note) error {
+	if len(notes) == 0 {
+		return nil
+	}
+	noteIDs := make([]string, len(notes))
+	for i, n := range notes {
+		noteIDs[i] = n.ID
+	}
+
+	tagsMap, err := u.tags.ListByNoteIDs(ctx, noteIDs)
+	if err != nil {
+		return err
+	}
+	for _, n := range notes {
+		if tags, ok := tagsMap[n.ID]; ok {
+			n.Tags = tags
+		} else {
+			n.Tags = []*domain.NoteTag{}
+		}
+	}
+	return nil
 }
 
 // Update checks ownership before embedding, so another user's note costs no

@@ -21,3 +21,13 @@ RETURNING *;
 -- name: DeleteNote :exec
 DELETE FROM notes
 WHERE id = $1;
+
+-- name: SearchNotes :many
+-- Exact cosine distance over one user's notes; there is no vector index.
+-- Only vectors made by the same model are comparable.
+SELECT id, user_id, title, content, created_at, updated_at,
+       (embedding <=> sqlc.arg(embedding))::float4 AS distance
+FROM notes
+WHERE user_id = sqlc.arg(user_id) AND embedding_model = sqlc.arg(model)
+ORDER BY embedding <=> sqlc.arg(embedding)
+LIMIT sqlc.arg(row_limit)::bigint;

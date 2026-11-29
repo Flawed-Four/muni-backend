@@ -186,6 +186,10 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 		"delete note": func() error {
 			return notes.Delete(ctx, id)
 		},
+		"search notes": func() error {
+			_, err := notes.Search(ctx, domain.NoteSearch{UserID: id, Embedding: embedding.Vector, Model: "test-model", Limit: 1})
+			return err
+		},
 		"create note tag": func() error {
 			_, err := tags.Create(ctx, &domain.NoteTag{NoteID: id, Title: "t"})
 			return err

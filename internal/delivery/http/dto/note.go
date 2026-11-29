@@ -57,3 +57,26 @@ type NoteEnvelope struct {
 type NoteListEnvelope struct {
 	Data NoteListResponse `json:"data"`
 }
+
+// DefaultSearchLimit is the number of results when limit is not given.
+const DefaultSearchLimit = 10
+
+type SearchNotesQuery struct {
+	Q string `form:"q" binding:"required,max=1000"`
+	// A pointer, so an explicit limit=0 is rejected instead of meaning "not given".
+	Limit *int `form:"limit" binding:"omitempty,min=1,max=50"`
+}
+
+type NoteSearchItem struct {
+	NoteResponse
+	// Score is the cosine similarity to the query, at most 1; higher is closer.
+	Score float32 `json:"score" example:"0.73"`
+}
+
+type NoteSearchResponse struct {
+	Items []NoteSearchItem `json:"items"`
+}
+
+type NoteSearchEnvelope struct {
+	Data NoteSearchResponse `json:"data"`
+}

@@ -108,6 +108,35 @@ func (r *NoteRepository) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+func (r *NoteRepository) Search(ctx context.Context, search domain.NoteSearch) ([]*domain.NoteMatch, error) {
+	rows, err := r.q.SearchNotes(ctx, sqlc.SearchNotesParams{
+		Embedding: pgvector.NewVector(search.Embedding),
+		UserID:    search.UserID,
+		Model:     search.Model,
+		RowLimit:  int64(search.Limit),
+	})
+	if err != nil {
+		return nil, mapNoteErr(err, "search notes")
+	}
+
+	matches := make([]*domain.NoteMatch, len(rows))
+	for i, row := range rows {
+		matches[i] = &domain.NoteMatch{
+			Note: &domain.Note{
+				ID:        row.ID,
+				UserID:    row.UserID,
+				Title:     row.Title,
+				Content:   row.Content,
+				CreatedAt: row.CreatedAt.Time,
+				UpdatedAt: row.UpdatedAt.Time,
+			},
+			// <=> is the cosine distance, 1 - cosine similarity.
+			Score: 1 - row.Distance,
+		}
+	}
+	return matches, nil
+}
+
 func mapNoteErr(err error, op string) error {
 	if pgCode(err) == pgerrcode.ForeignKeyViolation {
 		return domain.ErrNotFound

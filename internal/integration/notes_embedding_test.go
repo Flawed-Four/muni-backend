@@ -156,6 +156,16 @@ func TestNotesFailWhenEmbeddingIsUnavailable(t *testing.T) {
 			t.Fatal("embedding changed although the update failed")
 		}
 	})
+
+	t.Run("search", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, searchPath(map[string]string{"q": "text"}), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := serve(h, req)
+		wantStatus(t, rec, http.StatusServiceUnavailable)
+		if msg := errorMessage(t, rec); msg != domain.ErrEmbeddingUnavailable.Error() {
+			t.Fatalf("error message = %q, want only %q", msg, domain.ErrEmbeddingUnavailable.Error())
+		}
+	})
 }
 
 func TestNoteRepositoryRequiresEmbedding(t *testing.T) {

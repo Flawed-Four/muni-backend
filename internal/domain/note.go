@@ -31,10 +31,27 @@ type NoteFilter struct {
 	Offset int
 }
 
+// NoteSearch asks for a user's notes closest to a query embedding.
+type NoteSearch struct {
+	UserID    string
+	Embedding []float32
+	Model     string // only notes embedded by this model are compared
+	Limit     int
+}
+
+// NoteMatch is a search result. Score is the cosine similarity to the query,
+// at most 1; higher is closer.
+type NoteMatch struct {
+	Note  *Note
+	Score float32
+}
+
 type NoteRepository interface {
 	Create(ctx context.Context, note *Note) (*Note, error)
 	GetByID(ctx context.Context, id string) (*Note, error)
 	List(ctx context.Context, filter NoteFilter) ([]*Note, int, error)
 	Update(ctx context.Context, note *Note) (*Note, error)
 	Delete(ctx context.Context, id string) error
+	// Search returns the closest matches first.
+	Search(ctx context.Context, search NoteSearch) ([]*NoteMatch, error)
 }

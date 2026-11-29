@@ -53,6 +53,7 @@ func NewRouter(
 		// Notes
 		protected.POST("/notes", note.Create)
 		protected.GET("/notes", note.List)
+		protected.GET("/notes/search", note.Search)
 		protected.GET("/notes/:id", note.GetByID)
 		protected.PUT("/notes/:id", note.Update)
 		protected.DELETE("/notes/:id", note.Delete)

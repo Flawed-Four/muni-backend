@@ -84,6 +84,67 @@ func (q *Queries) GetNoteByID(ctx context.Context, id string) (Note, error) {
 	return i, err
 }
 
+const searchNotes = `-- name: SearchNotes :many
+SELECT id, user_id, title, content, created_at, updated_at,
+       (embedding <=> $1)::float4 AS distance
+FROM notes
+WHERE user_id = $2 AND embedding_model = $3
+ORDER BY embedding <=> $1
+LIMIT $4::bigint
+`
+
+type SearchNotesParams struct {
+	Embedding pgvector_go.Vector
+	UserID    string
+	Model     string
+	RowLimit  int64
+}
+
+type SearchNotesRow struct {
+	ID        string
+	UserID    string
+	Title     string
+	Content   string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	Distance  float32
+}
+
+// Exact cosine distance over one user's notes; there is no vector index.
+// Only vectors made by the same model are comparable.
+func (q *Queries) SearchNotes(ctx context.Context, arg SearchNotesParams) ([]SearchNotesRow, error) {
+	rows, err := q.db.Query(ctx, searchNotes,
+		arg.Embedding,
+		arg.UserID,
+		arg.Model,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchNotesRow
+	for rows.Next() {
+		var i SearchNotesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Title,
+			&i.Content,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Distance,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateNote = `-- name: UpdateNote :one
 UPDATE notes
 SET title = $1, content = $2,
