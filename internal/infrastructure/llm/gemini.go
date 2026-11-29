@@ -1,4 +1,5 @@
-// Package llm calls Gemini through the Interactions API.
+// Package llm calls Gemini: the Interactions API to generate text and
+// embedContent to embed it.
 package llm
 
 import (
@@ -8,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"mime"
-	"net/http"
 
 	"google.golang.org/genai"
 	"google.golang.org/genai/interactions/models/interactions"
@@ -60,26 +60,12 @@ func NewGemini(cfg *config.Config) (*Gemini, func(), error) {
 		return nil, nil, fmt.Errorf("gemini max retries must not be negative, got %d", c.MaxRetries)
 	}
 
-	httpClient := &http.Client{
-		Transport: http.DefaultTransport.(*http.Transport).Clone(),
-		Timeout:   c.Timeout,
-		// Don't follow redirects: they would send the API key to another host.
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	cleanup := httpClient.CloseIdleConnections
-
 	ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
 	defer cancel()
 
-	client, err := genai.NewClient(ctx, &genai.ClientConfig{
-		APIKey:      c.APIKey,
-		Backend:     genai.BackendGeminiAPI,
-		HTTPClient:  httpClient,
-		HTTPOptions: genai.HTTPOptions{BaseURL: c.BaseURL},
-	})
+	client, cleanup, err := newClient(ctx, c.APIKey, c.BaseURL, c.Timeout)
 	if err != nil {
-		cleanup()
-		return nil, nil, fmt.Errorf("create gemini client: %w", err)
+		return nil, nil, err
 	}
 	if _, err := client.Models.Get(ctx, c.Model, nil); err != nil {
 		cleanup()

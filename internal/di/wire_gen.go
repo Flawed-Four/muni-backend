@@ -25,6 +25,26 @@ import (
 
 // Injectors from wire.go:
 
+// InitializeReindexer builds only what the reindex command needs.
+func InitializeReindexer(cfg *config.Config) (*usecase.NoteUsecase, func(), error) {
+	pool, cleanup, err := database.NewPgxPool(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	noteRepository := postgres.NewNoteRepository(pool)
+	noteTagRepository := postgres.NewNoteTagRepository(pool)
+	geminiEmbedder, cleanup2, err := llm.NewGeminiEmbedder(cfg)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	noteUsecase := usecase.NewNoteUsecase(noteRepository, noteTagRepository, geminiEmbedder)
+	return noteUsecase, func() {
+		cleanup2()
+		cleanup()
+	}, nil
+}
+
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	pool, cleanup, err := database.NewPgxPool(cfg)
 	if err != nil {
@@ -42,30 +62,34 @@ func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	userHandler := handler.NewUserHandler(userUsecase)
 	noteRepository := postgres.NewNoteRepository(pool)
 	noteTagRepository := postgres.NewNoteTagRepository(pool)
-	noteUsecase := usecase.NewNoteUsecase(noteRepository, noteTagRepository)
-	noteHandler := handler.NewNoteHandler(noteUsecase)
-	noteTagUsecase := usecase.NewNoteTagUsecase(noteRepository, noteTagRepository)
-	noteTagHandler := handler.NewNoteTagHandler(noteTagUsecase)
-  
-	engine, err := http.NewRouter(cfg, authUsecase, healthHandler, authHandler, userHandler, noteHandler, noteTagHandler)
+	geminiEmbedder, cleanup2, err := llm.NewGeminiEmbedder(cfg)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-  
+	noteUsecase := usecase.NewNoteUsecase(noteRepository, noteTagRepository, geminiEmbedder)
+	noteHandler := handler.NewNoteHandler(noteUsecase)
+	noteTagUsecase := usecase.NewNoteTagUsecase(noteRepository, noteTagRepository)
+	noteTagHandler := handler.NewNoteTagHandler(noteTagUsecase)
+	engine, err := http.NewRouter(cfg, authUsecase, healthHandler, authHandler, userHandler, noteHandler, noteTagHandler)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	server := http.NewServer(cfg, engine)
 	app := &App{
 		Server: server,
 	}
-  
 	return app, func() {
+		cleanup2()
 		cleanup()
 	}, nil
 }
 
 // wire.go:
 
-var infraSet = wire.NewSet(database.NewPgxPool, wire.Bind(new(handler.Pinger), new(*pgxpool.Pool)), security.NewSessionTokens, wire.Bind(new(domain.TokenService), new(*security.SessionTokens)), security.NewBcryptHasher, wire.Bind(new(domain.PasswordHasher), new(*security.BcryptHasher)), email.NewSMTPSender, wire.Bind(new(domain.EmailSender), new(*email.SMTPSender)), kvstore.NewRedisClient, kvstore.NewRedisStore, wire.Bind(new(domain.KeyValueStore), new(*kvstore.RedisStore)), vectorstore.NewChromaStore, wire.Bind(new(domain.VectorStore), new(*vectorstore.ChromaStore)), llm.NewGemini, wire.Bind(new(domain.LanguageModel), new(*llm.Gemini)))
+var infraSet = wire.NewSet(database.NewPgxPool, wire.Bind(new(handler.Pinger), new(*pgxpool.Pool)), security.NewSessionTokens, wire.Bind(new(domain.TokenService), new(*security.SessionTokens)), security.NewBcryptHasher, wire.Bind(new(domain.PasswordHasher), new(*security.BcryptHasher)), email.NewSMTPSender, wire.Bind(new(domain.EmailSender), new(*email.SMTPSender)), kvstore.NewRedisClient, kvstore.NewRedisStore, wire.Bind(new(domain.KeyValueStore), new(*kvstore.RedisStore)), vectorstore.NewChromaStore, wire.Bind(new(domain.VectorStore), new(*vectorstore.ChromaStore)), llm.NewGemini, wire.Bind(new(domain.LanguageModel), new(*llm.Gemini)), llm.NewGeminiEmbedder, wire.Bind(new(domain.Embedder), new(*llm.GeminiEmbedder)))
 
 var repoSet = wire.NewSet(postgres.NewUserRepository, wire.Bind(new(domain.UserRepository), new(*postgres.UserRepository)), postgres.NewSessionRepository, wire.Bind(new(domain.SessionRepository), new(*postgres.SessionRepository)), postgres.NewNoteRepository, wire.Bind(new(domain.NoteRepository), new(*postgres.NoteRepository)), postgres.NewNoteTagRepository, wire.Bind(new(domain.NoteTagRepository), new(*postgres.NoteTagRepository)))
 

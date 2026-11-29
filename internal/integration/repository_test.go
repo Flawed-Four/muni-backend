@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Flawed-Four/muni-backend/internal/domain"
 	"github.com/Flawed-Four/muni-backend/internal/repository/postgres"
@@ -137,6 +138,7 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 	sessions := postgres.NewSessionRepository(testPool)
 	notes := postgres.NewNoteRepository(testPool)
 	tags := postgres.NewNoteTagRepository(testPool)
+	embedding := &domain.NoteEmbedding{Vector: make([]float32, domain.EmbeddingDimensions), Model: "test-model"}
 
 	// Each key is the operation the error must start with.
 	cases := map[string]func() error{
@@ -167,7 +169,7 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 			return sessions.RevokeAllForUser(ctx, id)
 		},
 		"create note": func() error {
-			_, err := notes.Create(ctx, &domain.Note{UserID: id, Title: "t"})
+			_, err := notes.Create(ctx, &domain.Note{UserID: id, Title: "t", Embedding: embedding})
 			return err
 		},
 		"get note by id": func() error {
@@ -179,11 +181,23 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 			return err
 		},
 		"update note": func() error {
-			_, err := notes.Update(ctx, &domain.Note{ID: id, Title: "t"})
+			_, err := notes.Update(ctx, &domain.Note{ID: id, Title: "t", Embedding: embedding})
 			return err
 		},
 		"delete note": func() error {
 			return notes.Delete(ctx, id)
+		},
+		"list notes to reindex": func() error {
+			_, err := notes.ListForReindex(ctx, "test-model", 1)
+			return err
+		},
+		"set note embedding": func() error {
+			_, err := notes.SetEmbedding(ctx, id, time.Now(), embedding)
+			return err
+		},
+		"search notes": func() error {
+			_, err := notes.Search(ctx, domain.NoteSearch{UserID: id, Embedding: embedding.Vector, Model: "test-model", Limit: 1})
+			return err
 		},
 		"create note tag": func() error {
 			_, err := tags.Create(ctx, &domain.NoteTag{NoteID: id, Title: "t"})

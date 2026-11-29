@@ -10,4 +10,6 @@ var (
 	ErrPasswordTooLong    = errors.New("password is too long (max 72 bytes)")
 	ErrDuplicateTag       = errors.New("tag already exists for this note")
 	ErrForbidden          = errors.New("forbidden")
+	// ErrEmbeddingUnavailable means the embedding provider failed or could not be reached.
+	ErrEmbeddingUnavailable = errors.New("embedding service unavailable")
 )

@@ -36,6 +36,8 @@ var infraSet = wire.NewSet(
 	wire.Bind(new(domain.VectorStore), new(*vectorstore.ChromaStore)),
 	llm.NewGemini,
 	wire.Bind(new(domain.LanguageModel), new(*llm.Gemini)),
+	llm.NewGeminiEmbedder,
+	wire.Bind(new(domain.Embedder), new(*llm.GeminiEmbedder)),
 )
 
 var repoSet = wire.NewSet(
@@ -69,6 +71,16 @@ var httpSet = wire.NewSet(
 	deliveryhttp.NewRouter,
 	deliveryhttp.NewServer,
 )
+
+// InitializeReindexer builds only what the reindex command needs.
+func InitializeReindexer(cfg *config.Config) (*usecase.NoteUsecase, func(), error) {
+	wire.Build(
+		infraSet,
+		repoSet,
+		usecase.NewNoteUsecase,
+	)
+	return nil, nil, nil
+}
 
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	wire.Build(

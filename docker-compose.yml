@@ -1,8 +1,9 @@
 # restart: "no" on every service: containers stop on shutdown and do not start on boot.
 # Start them with `make docker-up` or `make test-db-up`.
 services:
+  # The official postgres image plus the pgvector extension, which the notes migration needs.
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg17}
     restart: "no"
     environment:
       POSTGRES_USER: ${DB_USER:-muni}
@@ -20,7 +21,7 @@ services:
 
   # Disposable database for automated tests (see `make test`). Data lives in tmpfs.
   postgres-test:
-    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    image: ${POSTGRES_IMAGE:-pgvector/pgvector:0.8.7-pg17}
     restart: "no"
     profiles: ["test"]
     environment:
@@ -168,8 +169,10 @@ services:
       REDIS_PORT: 6379
       CHROMA_HOST: chroma
       CHROMA_PORT: 8000
+      # Required: notes are embedded with Gemini, so the app does not boot without it.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-gemini-embedding-2}
     ports:
       - "${APP_PORT:-8080}:8080"
 

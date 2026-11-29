@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -32,6 +33,7 @@ func NewNoteHandler(notes *usecase.NoteUsecase) *NoteHandler {
 //	@Success	201		{object}	dto.NoteEnvelope
 //	@Failure	400		{object}	response.Error
 //	@Failure	401		{object}	response.Error
+//	@Failure	503		{object}	response.Error	"Embedding service unavailable; nothing was saved"
 //	@Router		/notes [post]
 func (h *NoteHandler) Create(c *gin.Context) {
 	var req dto.CreateNoteRequest
@@ -134,6 +136,49 @@ func (h *NoteHandler) List(c *gin.Context) {
 	})
 }
 
+// Search godoc
+//
+//	@Summary		Search notes by meaning
+//	@Description	Returns the caller's notes closest in meaning to q, best first. Notes embedded by an older embedding model are left out until they are reindexed.
+//	@Tags			notes
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			q		query		string	true	"Search text, at most 1000 characters"
+//	@Param			limit	query		int		false	"Maximum number of results, 1-50 (default: 10)"
+//	@Success		200		{object}	dto.NoteSearchEnvelope
+//	@Failure		400		{object}	response.Error
+//	@Failure		401		{object}	response.Error
+//	@Failure		503		{object}	response.Error	"Embedding service unavailable"
+//	@Router			/notes/search [get]
+func (h *NoteHandler) Search(c *gin.Context) {
+	var req dto.SearchNotesQuery
+	if err := c.ShouldBindQuery(&req); err != nil {
+		response.Abort(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	query := strings.TrimSpace(req.Q)
+	if query == "" {
+		response.Abort(c, http.StatusBadRequest, "q must not be blank")
+		return
+	}
+	limit := dto.DefaultSearchLimit
+	if req.Limit != nil {
+		limit = *req.Limit
+	}
+
+	matches, err := h.notes.Search(c.Request.Context(), middleware.UserID(c), query, limit)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+
+	items := make([]dto.NoteSearchItem, len(matches))
+	for i, m := range matches {
+		items[i] = dto.NoteSearchItem{NoteResponse: dto.NewNoteResponse(m.Note), Score: m.Score}
+	}
+	response.OK(c, http.StatusOK, dto.NoteSearchResponse{Items: items})
+}
+
 // Update godoc
 //
 //	@Summary	Update a note
@@ -147,6 +192,7 @@ func (h *NoteHandler) List(c *gin.Context) {
 //	@Failure	400		{object}	response.Error
 //	@Failure	401		{object}	response.Error
 //	@Failure	404		{object}	response.Error
+//	@Failure	503		{object}	response.Error	"Embedding service unavailable; nothing was saved"
 //	@Router		/notes/{id} [put]
 func (h *NoteHandler) Update(c *gin.Context) {
 	id := c.Param("id")

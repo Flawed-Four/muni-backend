@@ -89,8 +89,9 @@ type ChromaConfig struct {
 	Timeout  time.Duration `env:"CHROMA_TIMEOUT" envDefault:"10s"` // per request
 }
 
-// GeminiConfig describes the Gemini API behind domain.LanguageModel.
-// Nothing is required so the app boots without a key; llm.NewGemini validates it.
+// GeminiConfig describes the Gemini API behind domain.LanguageModel and
+// domain.Embedder. Nothing is required here; llm.NewGemini and
+// llm.NewGeminiEmbedder validate what they use.
 type GeminiConfig struct {
 	APIKey        string        `env:"GEMINI_API_KEY"`
 	Model         string        `env:"GEMINI_MODEL" envDefault:"gemini-3.5-flash-lite"`
@@ -98,6 +99,11 @@ type GeminiConfig struct {
 	Timeout       time.Duration `env:"GEMINI_TIMEOUT" envDefault:"120s"` // per HTTP attempt
 	MaxRetries    int           `env:"GEMINI_MAX_RETRIES" envDefault:"2"`
 	BaseURL       string        `env:"GEMINI_BASE_URL"` // empty = Google's endpoint
+	// EmbeddingModel's vectors are stored, so changing it means re-embedding.
+	EmbeddingModel string `env:"GEMINI_EMBEDDING_MODEL" envDefault:"gemini-embedding-2"`
+	// EmbeddingTimeout bounds each embedding attempt. It is shorter than
+	// Timeout because embeddings are made inside requests.
+	EmbeddingTimeout time.Duration `env:"GEMINI_EMBEDDING_TIMEOUT" envDefault:"10s"`
 }
 
 // DSN returns the PostgreSQL connection string. Every part is escaped, so a

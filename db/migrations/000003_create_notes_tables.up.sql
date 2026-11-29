@@ -1,10 +1,18 @@
+-- pgvector, for the note embeddings used by semantic search.
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE notes (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id    UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    title      VARCHAR(255) NOT NULL,
-    content    TEXT         NOT NULL,
-    created_at TIMESTAMPTZ  NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ  NOT NULL DEFAULT now()
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id         UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title           VARCHAR(255) NOT NULL,
+    content         TEXT         NOT NULL,
+    -- Title and content embedded by embedding_model. The size must match
+    -- domain.EmbeddingDimensions. No vector index: search filters by user_id
+    -- first and compares that user's notes exactly.
+    embedding       vector(768)  NOT NULL,
+    embedding_model TEXT         NOT NULL,
+    created_at      TIMESTAMPTZ  NOT NULL DEFAULT now(),
+    updated_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
 CREATE INDEX idx_notes_user_id    ON notes (user_id);

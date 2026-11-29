@@ -9,10 +9,14 @@ export
 DB_URL ?= postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=$(DB_SSLMODE)
 MIGRATE := go run -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@$(MIGRATE_VERSION)
 
-.PHONY: run build tidy wire sqlc swag generate migrate-up migrate-down migrate-create docker-up docker-down test test-run test-db-up test-db-down lint
+.PHONY: run reindex build tidy wire sqlc swag generate migrate-up migrate-down migrate-create docker-up docker-down test test-run test-db-up test-db-down lint
 
 run:
 	go run ./cmd/api
+
+# Embeds again the notes of an older GEMINI_EMBEDDING_MODEL; run after deploying a model change.
+reindex:
+	go run ./cmd/reindex
 
 build:
 	CGO_ENABLED=0 go build -o bin/api ./cmd/api

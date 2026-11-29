@@ -8,15 +8,18 @@ import (
 	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	pgvector_go "github.com/pgvector/pgvector-go"
 )
 
 type Note struct {
-	ID        string
-	UserID    string
-	Title     string
-	Content   string
-	CreatedAt pgtype.Timestamptz
-	UpdatedAt pgtype.Timestamptz
+	ID             string
+	UserID         string
+	Title          string
+	Content        string
+	Embedding      pgvector_go.Vector
+	EmbeddingModel string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
 }
 
 type NoteTag struct {
