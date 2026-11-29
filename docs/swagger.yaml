@@ -296,6 +296,15 @@ definitions:
     - name
     - password
     type: object
+  dto.ResendRegistrationRequest:
+    properties:
+      verification_id:
+        example: q3Yt0b8Rk2VbWl1cXz9aJw
+        maxLength: 64
+        type: string
+    required:
+    - verification_id
+    type: object
   dto.TokenEnvelope:
     properties:
       data:
@@ -620,6 +629,46 @@ paths:
           schema:
             $ref: '#/definitions/response.Error'
       summary: Start a sign-up and email a verification code
+      tags:
+      - auth
+  /auth/register/resend:
+    post:
+      consumes:
+      - application/json
+      description: The earlier code stops working and the attempts start over. Wait
+        until resend_available_at between codes.
+      parameters:
+      - description: Resend payload
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/dto.ResendRegistrationRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/dto.VerificationEnvelope'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/response.Error'
+        "404":
+          description: Unknown, expired or used verification_id
+          schema:
+            $ref: '#/definitions/response.Error'
+        "429":
+          description: Too soon after the last code, or too many verification emails
+            to this address
+          schema:
+            $ref: '#/definitions/response.Error'
+        "503":
+          description: The email could not be sent
+          schema:
+            $ref: '#/definitions/response.Error'
+      summary: Email a new verification code
       tags:
       - auth
   /auth/register/verify:

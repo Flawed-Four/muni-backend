@@ -354,3 +354,118 @@ func TestInvalidRegistrationOptionsStopBoot(t *testing.T) {
 		})
 	}
 }
+
+func resend(t *testing.T, h http.Handler, verificationID string) *httptest.ResponseRecorder {
+	t.Helper()
+	return doWith(t, h, http.MethodPost, "/api/v1/auth/register/resend",
+		dto.ResendRegistrationRequest{VerificationID: verificationID}, "")
+}
+
+// endCooldown stands in for waiting out the resend cooldown of a registration.
+func endCooldown(t *testing.T, verificationID string) {
+	t.Helper()
+	if err := testRedis.Del(context.Background(), "otp:register:cooldown:"+verificationID).Err(); err != nil {
+		t.Fatalf("end cooldown: %v", err)
+	}
+}
+
+func TestResendRegistrationCode(t *testing.T) {
+	resetRegistration(t)
+	reg, oldCode := startRegistration(t, "Harun", "harun@example.com", "s3cretpass")
+
+	rec := resend(t, testHandler, reg.VerificationID)
+	wantStatus(t, rec, http.StatusTooManyRequests)
+	if msg := errorMessage(t, rec); msg != domain.ErrResendTooSoon.Error() {
+		t.Fatalf("message = %q", msg)
+	}
+	if n := len(inbox(t)); n != 1 {
+		t.Fatalf("inbox has %d messages, want 1", n)
+	}
+
+	// Use up all but one attempt on the old code; the new code starts over.
+	wrong := otherCode(t, oldCode)
+	for i := 1; i < testCfg.Registration.MaxAttempts; i++ {
+		wantStatus(t, verify(t, reg.VerificationID, wrong), http.StatusBadRequest)
+	}
+
+	endCooldown(t, reg.VerificationID)
+	rec = resend(t, testHandler, reg.VerificationID)
+	wantStatus(t, rec, http.StatusOK)
+	again := data[dto.VerificationResponse](t, rec)
+	if again.VerificationID != reg.VerificationID || again.Email != "harun@example.com" {
+		t.Fatalf("resend = %+v, want the same registration", again)
+	}
+	if !again.ExpiresAt.After(reg.ExpiresAt) {
+		t.Fatalf("expires_at = %v, want it after the first code's %v", again.ExpiresAt, reg.ExpiresAt)
+	}
+	if n := len(inbox(t)); n != 2 {
+		t.Fatalf("inbox has %d messages, want 2", n)
+	}
+	newCode := mailedCode(t, "harun@example.com")
+	if newCode != oldCode {
+		wantStatus(t, verify(t, reg.VerificationID, oldCode), http.StatusBadRequest)
+	}
+	if wrong != newCode {
+		wantStatus(t, verify(t, reg.VerificationID, wrong), http.StatusBadRequest)
+	}
+	verifyRegistration(t, reg.VerificationID, newCode)
+}
+
+func TestResendRegistrationCodeUnknownOrInvalid(t *testing.T) {
+	resetRegistration(t)
+
+	wantStatus(t, resend(t, testHandler, "q3Yt0b8Rk2VbWl1cXz9aJw"), http.StatusNotFound)
+	wantStatus(t, resend(t, testHandler, ""), http.StatusBadRequest)
+	wantStatus(t, resend(t, testHandler, strings.Repeat("a", 65)), http.StatusBadRequest)
+	if n := len(inbox(t)); n != 0 {
+		t.Fatalf("inbox has %d messages, want 0", n)
+	}
+
+	// A used registration cannot be resent.
+	reg, code := startRegistration(t, "Harun", "harun@example.com", "s3cretpass")
+	verifyRegistration(t, reg.VerificationID, code)
+	endCooldown(t, reg.VerificationID)
+	wantStatus(t, resend(t, testHandler, reg.VerificationID), http.StatusNotFound)
+}
+
+func TestResendCountsTowardTheAddressCap(t *testing.T) {
+	resetRegistration(t)
+	h := newTestHandler(t, func(c *config.Config) { c.Registration.MaxSends = 2 })
+
+	rec := doWith(t, h, http.MethodPost, "/api/v1/auth/register",
+		dto.RegisterRequest{Name: "Harun", Email: "harun@example.com", Password: "s3cretpass"}, "")
+	wantStatus(t, rec, http.StatusAccepted)
+	reg := data[dto.VerificationResponse](t, rec)
+
+	endCooldown(t, reg.VerificationID)
+	wantStatus(t, resend(t, h, reg.VerificationID), http.StatusOK)
+	endCooldown(t, reg.VerificationID)
+	rec = resend(t, h, reg.VerificationID)
+	wantStatus(t, rec, http.StatusTooManyRequests)
+	if msg := errorMessage(t, rec); msg != domain.ErrTooManyVerificationEmails.Error() {
+		t.Fatalf("message = %q", msg)
+	}
+	if n := len(inbox(t)); n != 2 {
+		t.Fatalf("inbox has %d messages, want 2", n)
+	}
+}
+
+func TestResendMailOutage(t *testing.T) {
+	resetRegistration(t)
+	reg, _ := startRegistration(t, "Harun", "harun@example.com", "s3cretpass")
+	down := newTestHandler(t, func(c *config.Config) {
+		c.SMTP.Host = "127.0.0.1"
+		c.SMTP.Port = closedPort(t)
+	})
+
+	endCooldown(t, reg.VerificationID)
+	rec := resend(t, down, reg.VerificationID)
+	wantStatus(t, rec, http.StatusServiceUnavailable)
+	if msg := errorMessage(t, rec); msg != domain.ErrEmailUnavailable.Error() {
+		t.Fatalf("message = %q", msg)
+	}
+
+	// No code went out, so the user can ask again at once, and that code works.
+	wantStatus(t, resend(t, testHandler, reg.VerificationID), http.StatusOK)
+	verifyRegistration(t, reg.VerificationID, mailedCode(t, "harun@example.com"))
+}

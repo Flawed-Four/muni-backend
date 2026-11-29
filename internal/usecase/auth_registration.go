@@ -152,6 +152,37 @@ func (u *AuthUsecase) VerifyRegistration(ctx context.Context, id, code string, c
 	return &VerifiedRegistration{User: user, Session: session}, nil
 }
 
+// ResendRegistrationCode mails registration id a new code. The earlier code
+// stops working, and the new one gets the full number of attempts. Codes of
+// one registration are at least ResendCooldown apart (ErrResendTooSoon), and
+// they count toward the address's MaxSends like the first one. The
+// registration expires OTPTTL after the new code.
+func (u *AuthUsecase) ResendRegistrationCode(ctx context.Context, id string) (*Registration, error) {
+	pending, err := u.loadRegistration(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+
+	free, err := u.kv.SetNX(ctx, registrationCooldownKey(id), []byte{1}, u.reg.ResendCooldown)
+	if err != nil {
+		return nil, err
+	}
+	if !free {
+		return nil, domain.ErrResendTooSoon
+	}
+
+	reg, err := u.sendCode(ctx, id, pending)
+	if err != nil {
+		// No code went out, so the user may ask again at once.
+		u.forget(ctx, registrationCooldownKey(id))
+		return nil, err
+	}
+	// Attempts belong to a code. Every code costs a mail, so MaxSends still
+	// bounds the guesses an address can get per SendWindow.
+	u.forget(ctx, registrationAttemptsKey(id))
+	return reg, nil
+}
+
 // loadRegistration returns the pending registration id, or
 // ErrVerificationNotFound.
 func (u *AuthUsecase) loadRegistration(ctx context.Context, id string) (*pendingRegistration, error) {

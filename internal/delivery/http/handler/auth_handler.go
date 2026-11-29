@@ -85,6 +85,35 @@ func (h *AuthHandler) VerifyRegistration(c *gin.Context) {
 	})
 }
 
+// ResendRegistrationCode godoc
+//
+//	@Summary		Email a new verification code
+//	@Description	The earlier code stops working and the attempts start over. Wait until resend_available_at between codes.
+//	@Tags			auth
+//	@Accept			json
+//	@Produce		json
+//	@Param			body	body		dto.ResendRegistrationRequest	true	"Resend payload"
+//	@Success		200		{object}	dto.VerificationEnvelope
+//	@Failure		400		{object}	response.Error
+//	@Failure		404		{object}	response.Error	"Unknown, expired or used verification_id"
+//	@Failure		429		{object}	response.Error	"Too soon after the last code, or too many verification emails to this address"
+//	@Failure		503		{object}	response.Error	"The email could not be sent"
+//	@Router			/auth/register/resend [post]
+func (h *AuthHandler) ResendRegistrationCode(c *gin.Context) {
+	var req dto.ResendRegistrationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Abort(c, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	reg, err := h.auth.ResendRegistrationCode(c.Request.Context(), req.VerificationID)
+	if err != nil {
+		response.Fail(c, err)
+		return
+	}
+	response.OK(c, http.StatusOK, newVerificationResponse(reg))
+}
+
 func newVerificationResponse(reg *usecase.Registration) dto.VerificationResponse {
 	return dto.VerificationResponse{
 		VerificationID:    reg.ID,

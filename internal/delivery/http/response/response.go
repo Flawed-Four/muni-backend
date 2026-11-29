@@ -49,7 +49,7 @@ func Fail(c *gin.Context, err error) {
 	case errors.Is(err, domain.ErrForbidden):
 		Abort(c, http.StatusForbidden, err.Error())
 	case errors.Is(err, domain.ErrRateLimited), errors.Is(err, domain.ErrTooManyAttempts),
-		errors.Is(err, domain.ErrTooManyVerificationEmails):
+		errors.Is(err, domain.ErrResendTooSoon), errors.Is(err, domain.ErrTooManyVerificationEmails):
 		Abort(c, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, domain.ErrEmbeddingUnavailable):
 		// The provider's error goes to the log only.

@@ -26,6 +26,10 @@ type VerifyRegistrationRequest struct {
 	Code           string `json:"code" binding:"required,len=6,number" example:"123456"`
 }
 
+type ResendRegistrationRequest struct {
+	VerificationID string `json:"verification_id" binding:"required,max=64" example:"q3Yt0b8Rk2VbWl1cXz9aJw"`
+}
+
 // AuthResponse is a user and the session it is logged in with.
 type AuthResponse struct {
 	User        UserResponse `json:"user"`

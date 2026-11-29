@@ -30,6 +30,8 @@ var (
 	ErrInvalidVerificationCode = errors.New("invalid verification code")
 	// ErrTooManyAttempts means too many wrong codes were entered; the registration is dropped.
 	ErrTooManyAttempts = errors.New("too many invalid codes, register again")
+	// ErrResendTooSoon means the registration's last code was sent less than the cooldown ago.
+	ErrResendTooSoon = errors.New("wait before requesting another code")
 	// ErrTooManyVerificationEmails means the address was sent as many codes as the limit allows for now.
 	ErrTooManyVerificationEmails = errors.New("too many verification emails to this address, try again later")
 )

@@ -46,6 +46,7 @@ func NewRouter(
 		v1.GET("/health", health.Check)
 		v1.POST("/auth/register", auth.Register)
 		v1.POST("/auth/register/verify", auth.VerifyRegistration)
+		v1.POST("/auth/register/resend", auth.ResendRegistrationCode)
 		v1.POST("/auth/login", auth.Login)
 
 		protected := v1.Group("", middleware.Auth(authUC))

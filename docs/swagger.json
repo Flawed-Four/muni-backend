@@ -331,6 +331,64 @@
                 }
             }
         },
+        "/auth/register/resend": {
+            "post": {
+                "description": "The earlier code stops working and the attempts start over. Wait until resend_available_at between codes.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Email a new verification code",
+                "parameters": [
+                    {
+                        "description": "Resend payload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/dto.ResendRegistrationRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/dto.VerificationEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "404": {
+                        "description": "Unknown, expired or used verification_id",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "429": {
+                        "description": "Too soon after the last code, or too many verification emails to this address",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    },
+                    "503": {
+                        "description": "The email could not be sent",
+                        "schema": {
+                            "$ref": "#/definitions/response.Error"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/register/verify": {
             "post": {
                 "description": "The REGISTER_OTP_MAX_ATTEMPTS-th wrong code (5 by default) drops the registration with 429; register again then.",
@@ -1501,6 +1559,19 @@
                     "maxLength": 72,
                     "minLength": 8,
                     "example": "s3cretpass"
+                }
+            }
+        },
+        "dto.ResendRegistrationRequest": {
+            "type": "object",
+            "required": [
+                "verification_id"
+            ],
+            "properties": {
+                "verification_id": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "q3Yt0b8Rk2VbWl1cXz9aJw"
                 }
             }
         },
