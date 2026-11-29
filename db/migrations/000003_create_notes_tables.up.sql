@@ -1,3 +1,6 @@
+-- pgvector, for the note embeddings used by semantic search.
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE notes (
     id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id    UUID         NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -12,3 +12,7 @@ sql:
         overrides:
           - db_type: "uuid"
             go_type: "string"
+          - db_type: "vector"
+            go_type:
+              import: "github.com/pgvector/pgvector-go"
+              type: "Vector"

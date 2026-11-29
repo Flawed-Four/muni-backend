@@ -83,6 +83,8 @@ Mailpit in the suite runs plaintext without auth, so the TLS and AUTH paths of `
 
 - `c.ClientIP()` (the `ip` of the request log line, and `sessions.ip_address` at login) believes `X-Forwarded-For` / `X-Real-IP` only when the TCP peer is in `TRUSTED_PROXIES`. Gin's own default trusts every peer, so `NewRouter` always calls `SetTrustedProxies`; an empty list becomes `nil` (trust none). An invalid entry makes `NewRouter`, and so `InitializeApp`, fail at boot. `TRUSTED_PLATFORM` (e.g. `CF-Connecting-IP`) is believed from any peer, so it is only safe when the platform is the only way in. Tests that need another config build a second app with `newTestHandler`; `httptest.NewRequest` uses peer `192.0.2.1`.
 
+- Postgres needs the pgvector extension: migration 000003 runs `CREATE EXTENSION vector`, so compose uses the `pgvector/pgvector` image (a `POSTGRES_IMAGE` override must include it too) and a hosted database must offer it. `NewPgxPool` registers the pgvector types in `AfterConnect`, so the app fails at boot while the extension is missing, i.e. before the migrations have run.
+
 - `domain.EmailSender` is bound in `infraSet`, but nothing consumes it yet, so Wire leaves `NewSMTPSender` out of `InitializeApp` and its config validation does not run at startup. Once a usecase takes `domain.EmailSender`, an invalid `SMTP_FROM_ADDRESS` or `SMTP_TLS_MODE` stops the app from booting.
 
 - `EmailSender.Send` is synchronous and opens a new connection per call, so calling it from a request path adds the SMTP round trip to the response time.
