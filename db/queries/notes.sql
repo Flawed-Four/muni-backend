@@ -31,3 +31,19 @@ FROM notes
 WHERE user_id = sqlc.arg(user_id) AND embedding_model = sqlc.arg(model)
 ORDER BY embedding <=> sqlc.arg(embedding)
 LIMIT sqlc.arg(row_limit)::bigint;
+
+-- name: ListNotesToReindex :many
+-- Notes embedded by another model. Each one written drops out of the next
+-- call, so no offset is needed.
+SELECT id, title, content, updated_at
+FROM notes
+WHERE embedding_model <> sqlc.arg(model)
+ORDER BY id
+LIMIT sqlc.arg(row_limit)::bigint;
+
+-- name: SetNoteEmbedding :execrows
+-- Writes nothing if the note changed after it was read; that update has
+-- embedded it already.
+UPDATE notes
+SET embedding = sqlc.arg(embedding), embedding_model = sqlc.arg(embedding_model)
+WHERE id = sqlc.arg(id) AND updated_at = sqlc.arg(updated_at);

@@ -137,6 +137,31 @@ func (r *NoteRepository) Search(ctx context.Context, search domain.NoteSearch) (
 	return matches, nil
 }
 
+func (r *NoteRepository) ListForReindex(ctx context.Context, model string, limit int) ([]*domain.Note, error) {
+	rows, err := r.q.ListNotesToReindex(ctx, sqlc.ListNotesToReindexParams{Model: model, RowLimit: int64(limit)})
+	if err != nil {
+		return nil, mapNoteErr(err, "list notes to reindex")
+	}
+	notes := make([]*domain.Note, len(rows))
+	for i, row := range rows {
+		notes[i] = &domain.Note{ID: row.ID, Title: row.Title, Content: row.Content, UpdatedAt: row.UpdatedAt.Time}
+	}
+	return notes, nil
+}
+
+func (r *NoteRepository) SetEmbedding(ctx context.Context, id string, updatedAt time.Time, embedding *domain.NoteEmbedding) (bool, error) {
+	n, err := r.q.SetNoteEmbedding(ctx, sqlc.SetNoteEmbeddingParams{
+		ID:             id,
+		UpdatedAt:      pgtype.Timestamptz{Time: updatedAt, Valid: true},
+		Embedding:      pgvector.NewVector(embedding.Vector),
+		EmbeddingModel: embedding.Model,
+	})
+	if err != nil {
+		return false, mapNoteErr(err, "set note embedding")
+	}
+	return n == 1, nil
+}
+
 func mapNoteErr(err error, op string) error {
 	if pgCode(err) == pgerrcode.ForeignKeyViolation {
 		return domain.ErrNotFound

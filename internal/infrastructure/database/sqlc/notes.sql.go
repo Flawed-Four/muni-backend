@@ -84,6 +84,53 @@ func (q *Queries) GetNoteByID(ctx context.Context, id string) (Note, error) {
 	return i, err
 }
 
+const listNotesToReindex = `-- name: ListNotesToReindex :many
+SELECT id, title, content, updated_at
+FROM notes
+WHERE embedding_model <> $1
+ORDER BY id
+LIMIT $2::bigint
+`
+
+type ListNotesToReindexParams struct {
+	Model    string
+	RowLimit int64
+}
+
+type ListNotesToReindexRow struct {
+	ID        string
+	Title     string
+	Content   string
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Notes embedded by another model. Each one written drops out of the next
+// call, so no offset is needed.
+func (q *Queries) ListNotesToReindex(ctx context.Context, arg ListNotesToReindexParams) ([]ListNotesToReindexRow, error) {
+	rows, err := q.db.Query(ctx, listNotesToReindex, arg.Model, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotesToReindexRow
+	for rows.Next() {
+		var i ListNotesToReindexRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.Content,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const searchNotes = `-- name: SearchNotes :many
 SELECT id, user_id, title, content, created_at, updated_at,
        (embedding <=> $1)::float4 AS distance
@@ -143,6 +190,34 @@ func (q *Queries) SearchNotes(ctx context.Context, arg SearchNotesParams) ([]Sea
 		return nil, err
 	}
 	return items, nil
+}
+
+const setNoteEmbedding = `-- name: SetNoteEmbedding :execrows
+UPDATE notes
+SET embedding = $1, embedding_model = $2
+WHERE id = $3 AND updated_at = $4
+`
+
+type SetNoteEmbeddingParams struct {
+	Embedding      pgvector_go.Vector
+	EmbeddingModel string
+	ID             string
+	UpdatedAt      pgtype.Timestamptz
+}
+
+// Writes nothing if the note changed after it was read; that update has
+// embedded it already.
+func (q *Queries) SetNoteEmbedding(ctx context.Context, arg SetNoteEmbeddingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setNoteEmbedding,
+		arg.Embedding,
+		arg.EmbeddingModel,
+		arg.ID,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateNote = `-- name: UpdateNote :one

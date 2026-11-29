@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/Flawed-Four/muni-backend/internal/domain"
@@ -101,6 +103,49 @@ func (u *NoteUsecase) Search(ctx context.Context, userID, query string, limit in
 		return nil, err
 	}
 	return matches, nil
+}
+
+// Reindex embeds again every note whose embedding was made by another model
+// than the embedder's, batchSize notes per embedding call. A note updated in
+// the meantime is skipped, since its update embedded it already. It returns
+// the number of notes written and stops at the first error; running it again
+// resumes where it stopped.
+func (u *NoteUsecase) Reindex(ctx context.Context, batchSize int) (int, error) {
+	if batchSize < 1 {
+		return 0, fmt.Errorf("reindex: batch size must be positive, got %d", batchSize)
+	}
+	model := u.embedder.Model()
+
+	written := 0
+	for {
+		notes, err := u.notes.ListForReindex(ctx, model, batchSize)
+		if err != nil {
+			return written, err
+		}
+		if len(notes) == 0 {
+			return written, nil
+		}
+
+		docs := make([]domain.EmbeddingDocument, len(notes))
+		for i, n := range notes {
+			docs[i] = domain.EmbeddingDocument{Title: n.Title, Text: n.Content}
+		}
+		vectors, err := u.embedder.EmbedDocuments(ctx, docs)
+		if err != nil {
+			return written, err
+		}
+		for i, n := range notes {
+			ok, err := u.notes.SetEmbedding(ctx, n.ID, n.UpdatedAt, &domain.NoteEmbedding{Vector: vectors[i], Model: model})
+			if err != nil {
+				return written, err
+			}
+			if ok {
+				written++
+			}
+		}
+		// A job, not a request: no request log line reports progress.
+		slog.InfoContext(ctx, "reindexed notes", slog.Int("written", written), slog.String("model", model))
+	}
 }
 
 // attachTags sets Tags on every note, to an empty slice when it has none.

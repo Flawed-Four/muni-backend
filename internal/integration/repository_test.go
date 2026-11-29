@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Flawed-Four/muni-backend/internal/domain"
 	"github.com/Flawed-Four/muni-backend/internal/repository/postgres"
@@ -185,6 +186,14 @@ func TestRepositoryErrorsNameTheOperation(t *testing.T) {
 		},
 		"delete note": func() error {
 			return notes.Delete(ctx, id)
+		},
+		"list notes to reindex": func() error {
+			_, err := notes.ListForReindex(ctx, "test-model", 1)
+			return err
+		},
+		"set note embedding": func() error {
+			_, err := notes.SetEmbedding(ctx, id, time.Now(), embedding)
+			return err
 		},
 		"search notes": func() error {
 			_, err := notes.Search(ctx, domain.NoteSearch{UserID: id, Embedding: embedding.Vector, Model: "test-model", Limit: 1})

@@ -54,4 +54,10 @@ type NoteRepository interface {
 	Delete(ctx context.Context, id string) error
 	// Search returns the closest matches first.
 	Search(ctx context.Context, search NoteSearch) ([]*NoteMatch, error)
+	// ListForReindex returns up to limit notes whose embedding was not made
+	// by model, with only ID, Title, Content and UpdatedAt set.
+	ListForReindex(ctx context.Context, model string, limit int) ([]*Note, error)
+	// SetEmbedding replaces a note's embedding unless the note changed after
+	// updatedAt, and reports whether it did.
+	SetEmbedding(ctx context.Context, id string, updatedAt time.Time, embedding *NoteEmbedding) (bool, error)
 }

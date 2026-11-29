@@ -72,6 +72,16 @@ var httpSet = wire.NewSet(
 	deliveryhttp.NewServer,
 )
 
+// InitializeReindexer builds only what the reindex command needs.
+func InitializeReindexer(cfg *config.Config) (*usecase.NoteUsecase, func(), error) {
+	wire.Build(
+		infraSet,
+		repoSet,
+		usecase.NewNoteUsecase,
+	)
+	return nil, nil, nil
+}
+
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	wire.Build(
 		infraSet,

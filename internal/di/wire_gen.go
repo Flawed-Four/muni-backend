@@ -25,6 +25,26 @@ import (
 
 // Injectors from wire.go:
 
+// InitializeReindexer builds only what the reindex command needs.
+func InitializeReindexer(cfg *config.Config) (*usecase.NoteUsecase, func(), error) {
+	pool, cleanup, err := database.NewPgxPool(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	noteRepository := postgres.NewNoteRepository(pool)
+	noteTagRepository := postgres.NewNoteTagRepository(pool)
+	geminiEmbedder, cleanup2, err := llm.NewGeminiEmbedder(cfg)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	noteUsecase := usecase.NewNoteUsecase(noteRepository, noteTagRepository, geminiEmbedder)
+	return noteUsecase, func() {
+		cleanup2()
+		cleanup()
+	}, nil
+}
+
 func InitializeApp(cfg *config.Config) (*App, func(), error) {
 	pool, cleanup, err := database.NewPgxPool(cfg)
 	if err != nil {
